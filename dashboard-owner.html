@@ -823,10 +823,25 @@
   .rev-sub[hidden]{ display:none !important; }
   .rev-rows b .rev-delta{ margin-left:8px; font-family:var(--di); }
   .rev-hint{ font-size:.72rem; color:var(--muted); margin:10px 0 0; line-height:1.45; }
-  .rev-prog{ width:100%; height:6px; border-radius:99px; background:var(--border); overflow:hidden; margin:6px 0 2px; }
-  .rev-prog i{ display:block; height:100%; width:0; border-radius:99px; transition:width .4s ease; }
-  .rev-exp-sub{ font-size:.76rem; color:var(--muted); line-height:1.4; }
-  .rev-exp-sub.over{ color:var(--neg); }
+  .rev-prog{ width:100%; height:8px; border-radius:99px; background:var(--border); overflow:hidden; margin:10px 0 8px; }
+  .rev-prog i{ display:block; height:100%; width:0; border-radius:99px; transition:width .45s ease; }
+  .rev-exp-sub{ font-size:.78rem; color:var(--muted); line-height:1.45; }
+  .rev-exp-sub.over{ color:var(--neg); font-weight:600; }
+  .exp-hero{ padding:16px 18px; background:var(--bg); border:1px solid var(--border); border-radius:14px; }
+  .exp-hero .rev-metric-num{ display:block; margin-top:6px; }
+  .exp-list{ margin-top:6px; }
+  .exp-row{ display:flex; align-items:center; justify-content:space-between; gap:14px; padding:13px 2px; border-bottom:1px solid var(--border); }
+  .exp-row:last-child{ border-bottom:0; }
+  .exp-name{ display:flex; align-items:center; gap:10px; font-size:.9rem; font-weight:600; min-width:0; }
+  .exp-dot{ width:10px; height:10px; border-radius:50%; flex:none; }
+  .exp-vals{ display:flex; flex-direction:column; align-items:flex-end; gap:2px; text-align:right; }
+  .exp-vals b{ font-family:var(--mono); font-variant-numeric:tabular-nums; font-size:.95rem; font-weight:600; white-space:nowrap; }
+  .exp-vals small{ font-size:.74rem; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  @media (max-width:520px){
+    .exp-hero{ padding:14px 14px; }
+    .exp-name{ font-size:.86rem; }
+    .exp-vals b{ font-size:.9rem; }
+  }
   .rev-table td.rev-tot{ font-weight:700; }
   @media (max-width:560px){
     .rev-duo{ grid-template-columns:1fr; gap:10px; }
@@ -1189,28 +1204,13 @@
 
               <div class="rev-sub" id="revExpSub">
                 <h5 class="rev-sub-title">Pengeluaran &amp; Gaji</h5>
-                <div class="rev-duo">
-                  <div class="rev-metric">
-                    <span class="rev-metric-label">Pengeluaran bulan ini</span>
-                    <b class="rev-metric-num" id="revExpNum">—</b>
-                    <div class="rev-prog"><i id="revExpBar"></i></div>
-                    <span class="rev-exp-sub" id="revExpSubTxt">—</span>
-                  </div>
-                  <div class="rev-metric">
-                    <span class="rev-metric-label">Gaji bulan ini</span>
-                    <b class="rev-metric-num" id="revGajiNum">—</b>
-                    <div class="rev-prog"><i id="revGajiBar"></i></div>
-                    <span class="rev-exp-sub" id="revGajiSubTxt">—</span>
-                  </div>
+                <div class="exp-hero">
+                  <span class="rev-metric-label">Total pengeluaran bulan ini</span>
+                  <b class="rev-metric-num" id="revExpNum">—</b>
+                  <div class="rev-prog"><i id="revExpBar"></i></div>
+                  <span class="rev-exp-sub" id="revExpSubTxt">—</span>
                 </div>
-                <div class="rev-table-wrap">
-                  <table class="rev-table">
-                    <thead><tr><th>Jenis</th><th id="revExpThPrev">Bulan lalu</th><th id="revExpThCur">Bulan ini</th></tr></thead>
-                    <tbody id="revExpRows"></tbody>
-                  </table>
-                </div>
-                <p class="rev-hint" id="revGajiCount" hidden></p>
-                <p class="rev-hint">Bulan ini masih berjalan, jadi wajar kalau angkanya masih di bawah bulan lalu.</p>
+                <div class="exp-list" id="revExpRows"></div>
               </div>
             </div>
 
@@ -2900,7 +2900,7 @@
       const months = [];
       for (let i = 4; i >= 0; i--) {
         const d = new Date(y, m - i, 1);
-        months.push({ date: d, key: d.getFullYear() * 12 + d.getMonth(), total: 0, exp: 0, expT: { gaji: 0, operasional: 0, lainnya: 0 }, gajiDays: new Set(), isCur: i === 0 });
+        months.push({ date: d, key: d.getFullYear() * 12 + d.getMonth(), total: 0, exp: 0, expT: { gaji: 0, operasional: 0, lainnya: 0 }, isCur: i === 0 });
       }
       const idx = new Map(months.map((mo, i) => [mo.key, i]));
       const cur = months[4], prev = months[3];
@@ -2928,7 +2928,6 @@
           const tk = (e.type === 'gaji' || e.type === 'operasional') ? e.type : 'lainnya';
           // blok Pengeluaran & Gaji memakai bulan PENUH (gajian yang tanggalnya diinput lebih awal ikut terhitung)
           months[i].expT[tk] += amt;
-          if (tk === 'gaji') months[i].gajiDays.add(d.getDate());
           // angka laba di blok pendapatan tetap memakai periode yang sama seperti sebelumnya
           if (i === 4) { if (d.getDate() <= today) months[i].exp += amt; }
           else { months[i].exp += amt; if (i === 3) expPrev[d.getDate() - 1] += amt; }
@@ -2945,7 +2944,7 @@
       const proj = (today >= 7 && thisTotal > 0) ? (today >= daysThis ? thisTotal : thisTotal / today * daysThis) : null;
       const partial = !!oldestSyncedSessionDate() && !fullSessionsArchive;
 
-      const sig = [revView, revMetric, today, months.map(mo => mo.total + ':' + mo.exp + ':' + REV_EXP_TYPES.map(k => mo.expT[k]).join('/') + ':' + mo.gajiDays.size).join(','), prevSame, expensesLoaded ? 'e' : 'x', partial ? 'p' : 'f', chartIsDark() ? 'd' : 'l'].join('|');
+      const sig = [revView, revMetric, today, months.map(mo => mo.total + ':' + mo.exp + ':' + REV_EXP_TYPES.map(k => mo.expT[k]).join('/')).join(','), prevSame, expensesLoaded ? 'e' : 'x', partial ? 'p' : 'f', chartIsDark() ? 'd' : 'l'].join('|');
       if (!force && sig === revCompareSig && (revCompareChart || revTigaChart)) return;
       revCompareSig = sig;
 
@@ -3007,44 +3006,27 @@
         if (proj !== null) rows.push(['Proyeksi akhir ' + mon(now), revRp(proj)]);
         document.getElementById('revRows').innerHTML = rows.map(r => '<div><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>').join('');
 
-        // ── Pengeluaran & Gaji: bulan ini (sejauh ini) vs TOTAL bulan lalu — tanpa rentang tanggal, tanpa query baru ──
-        const rpOr = v => expensesLoaded ? revRp(v) : '—';
-        const showProg = (barId, txtId, nowV, prevV) => {
-          const bar = document.getElementById(barId), txt = document.getElementById(txtId);
-          txt.className = 'rev-exp-sub';
-          if (!expensesLoaded) { bar.style.width = '0'; txt.textContent = 'memuat…'; return; }
-          if (prevV > 0) {
-            const over = nowV > prevV;
-            bar.style.width = Math.min(nowV / prevV * 100, 100) + '%';
-            bar.style.background = over ? 'var(--neg)' : 'rgb(' + acc + ')';
-            if (over) { txt.classList.add('over'); txt.textContent = 'Sudah melewati total ' + mon(prev.date) + ' (' + revRp(prevV) + ')'; }
-            else { txt.textContent = Math.round(nowV / prevV * 100) + '% dari total ' + mon(prev.date) + ' (' + revRp(prevV) + ')'; }
-          } else {
-            bar.style.width = '0';
-            txt.textContent = nowV > 0 ? mon(prev.date) + ' belum ada data' : '—';
-          }
-        };
+        // ── Pengeluaran & Gaji: total bulan ini vs total bulan lalu + rincian per jenis (tanpa query baru) ──
         const curExpAll = REV_EXP_TYPES.reduce((a, k) => a + cur.expT[k], 0);
         const prevExpAll = REV_EXP_TYPES.reduce((a, k) => a + prev.expT[k], 0);
-        T('revExpNum', rpOr(curExpAll));
-        T('revGajiNum', rpOr(cur.expT.gaji));
-        showProg('revExpBar', 'revExpSubTxt', curExpAll, prevExpAll);
-        showProg('revGajiBar', 'revGajiSubTxt', cur.expT.gaji, prev.expT.gaji);
-        T('revExpThPrev', mon(prev.date));
-        T('revExpThCur', mon(now));
+        T('revExpNum', expensesLoaded ? revRp(curExpAll) : '—');
+        const bar = document.getElementById('revExpBar'), txt = document.getElementById('revExpSubTxt');
+        txt.className = 'rev-exp-sub';
+        if (!expensesLoaded) { bar.style.width = '0'; txt.textContent = 'memuat…'; }
+        else if (prevExpAll > 0) {
+          const over = curExpAll > prevExpAll;
+          bar.style.width = Math.min(curExpAll / prevExpAll * 100, 100) + '%';
+          bar.style.background = over ? 'var(--neg)' : 'rgb(' + acc + ')';
+          if (over) { txt.classList.add('over'); txt.textContent = 'Sudah melewati total ' + mon(prev.date) + ' (' + revRp(prevExpAll) + ')'; }
+          else { txt.textContent = Math.round(curExpAll / prevExpAll * 100) + '% dari total ' + mon(prev.date) + ' (' + revRp(prevExpAll) + ')'; }
+        } else {
+          bar.style.width = '0';
+          txt.textContent = curExpAll > 0 ? mon(prev.date) + ' belum ada data' : 'Belum ada pengeluaran bulan ini';
+        }
         document.getElementById('revExpRows').innerHTML = expensesLoaded
-          ? REV_EXP_TYPES.map(k => '<tr><td>' + REV_EXP_LABEL[k] + '</td><td>' + revRp(prev.expT[k]) + '</td><td>' + revRp(cur.expT[k]) + '</td></tr>').join('')
-            + '<tr><td class="rev-tot">Total</td><td class="rev-tot">' + revRp(prevExpAll) + '</td><td class="rev-tot">' + revRp(curExpAll) + '</td></tr>'
-          : '<tr><td colspan="3" class="rev-muted">memuat…</td></tr>';
-        // peringatan gajian yang mungkin belum diinput: bandingkan jumlah tanggal gajian tercatat dengan bulan lalu pada titik waktu yang sama
-        const gcEl = document.getElementById('revGajiCount');
-        const nCur = [...cur.gajiDays].filter(dd => dd <= today).length;
-        const nPrevSoFar = [...prev.gajiDays].filter(dd => dd <= today).length;
-        if (expensesLoaded && nCur < nPrevSoFar) {
-          gcEl.hidden = false;
-          gcEl.style.color = 'var(--neg)';
-          gcEl.textContent = 'Gaji bulan ini baru tercatat ' + nCur + ' kali, padahal bulan lalu di titik yang sama sudah ' + nPrevSoFar + ' kali. Kalau ada gajian yang belum diinput, angka gaji di atas masih kurang.';
-        } else { gcEl.hidden = true; }
+          ? REV_EXP_TYPES.map(k => '<div class="exp-row"><span class="exp-name"><i class="exp-dot" style="background:' + expColor[k] + '"></i>' + REV_EXP_LABEL[k] + '</span>'
+              + '<span class="exp-vals"><b>' + revRp(cur.expT[k]) + '</b><small>' + esc(monS(prev.date)) + ': ' + revRp(prev.expT[k]) + '</small></span></div>').join('')
+          : '';
 
         const wrap = document.getElementById('revChartWrap');
         if (thisTotal === 0 && prevFull === 0) { wrap.style.display = 'none'; }
