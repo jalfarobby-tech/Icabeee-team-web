@@ -817,6 +817,14 @@
   .rev-table td.rev-neg{ color:var(--neg); }
   .rev-table td.rev-muted{ color:var(--muted); }
   .rev-note{ font-size:.72rem; color:var(--neg); margin-top:12px; }
+  /* blok Pengeluaran & Gaji di dalam kartu Performa */
+  .rev-sub{ margin-top:22px; padding-top:18px; border-top:1px solid var(--border); }
+  .rev-sub-title{ margin:0 0 12px; font-size:.95rem; font-weight:700; }
+  .rev-sub[hidden]{ display:none !important; }
+  .rev-rows b .rev-delta{ margin-left:8px; font-family:var(--di); }
+  .rev-hint{ font-size:.72rem; color:var(--muted); margin:10px 0 0; line-height:1.45; }
+  .rev-table-x{ overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .rev-table-x .rev-table{ min-width:430px; }
   @media (max-width:560px){
     .rev-duo{ grid-template-columns:1fr; gap:10px; }
     .rev-metric-num{ font-size:1.65rem; }
@@ -1175,6 +1183,17 @@
               </div>
               <div class="chart-wrap rev-chart" id="revChartWrap"><canvas id="revCompareChart"></canvas></div>
               <div class="rev-rows" id="revRows"></div>
+
+              <div class="rev-sub" id="revExpSub">
+                <h5 class="rev-sub-title">Pengeluaran &amp; Gaji</h5>
+                <div class="rev-duo">
+                  <div class="rev-metric"><span class="rev-metric-label" id="revExpLabel">Total pengeluaran</span><b class="rev-metric-num" id="revExpNum">—</b><span class="rev-delta" id="revExpDelta">—</span></div>
+                  <div class="rev-metric"><span class="rev-metric-label" id="revGajiLabel">Gaji karyawan</span><b class="rev-metric-num" id="revGajiNum">—</b><span class="rev-delta" id="revGajiDelta">—</span></div>
+                </div>
+                <div class="chart-wrap rev-chart" id="revExpChartWrap"><canvas id="revExpChart"></canvas></div>
+                <div class="rev-rows" id="revExpRows"></div>
+                <p class="rev-hint">Naik berarti pengeluaran bertambah (warna merah). Gaji biasanya dibayar sekali sebulan, jadi angka "sampai tanggal ini" bisa naik-turun tergantung tanggal bayarnya.</p>
+              </div>
             </div>
 
             <div class="rev-view" id="revViewTiga" hidden>
@@ -1194,6 +1213,21 @@
                   <thead><tr><th>Bulan</th><th>Pendapatan</th><th>Laba bersih</th></tr></thead>
                   <tbody id="revTigaBody"></tbody>
                 </table>
+              </div>
+
+              <div class="rev-sub" id="revExpTigaSub">
+                <h5 class="rev-sub-title">Pengeluaran &amp; Gaji</h5>
+                <div class="rev-duo">
+                  <div class="rev-metric"><span class="rev-metric-label">Rata-rata pengeluaran / bulan</span><b class="rev-metric-num" id="revAvgExp">—</b></div>
+                  <div class="rev-metric"><span class="rev-metric-label">Rata-rata gaji / bulan</span><b class="rev-metric-num" id="revAvgGaji">—</b></div>
+                </div>
+                <div class="chart-wrap rev-chart" id="revExpTigaWrap"><canvas id="revExpTigaChart"></canvas></div>
+                <div class="rev-table-wrap rev-table-x">
+                  <table class="rev-table">
+                    <thead><tr><th>Bulan</th><th>Gaji</th><th>Operasional</th><th>Lainnya</th><th>Total</th></tr></thead>
+                    <tbody id="revExpTigaBody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
             <p class="rev-note" id="revNote" hidden></p>
@@ -2812,7 +2846,9 @@
     // 24 jam), pakai aturan hitung yang sama dengan computeKeuangan() (status 'selesai').
     // Satu kali lewat data (O(n)) dan gambar ulang dilewati kalau angkanya gak berubah.
     // Buat role HRD fungsi ini langsung keluar & kartunya tetap hidden — gak pernah dihitung.
-    let revCompareChart = null, revTigaChart = null, revCompareSig = '';
+    let revCompareChart = null, revTigaChart = null, revExpChart = null, revExpTigaChart = null, revCompareSig = '';
+    const REV_EXP_TYPES = ['gaji', 'operasional', 'lainnya'];
+    const REV_EXP_LABEL = { gaji: 'Gaji', operasional: 'Operasional', lainnya: 'Lainnya' };
     let revView = 'bulan', revMetric = 'pendapatan';
     try { if (localStorage.getItem('icabeee-rev-view') === 'tiga') revView = 'tiga'; } catch (e) {}
     const REV_LABA_PERSEN = 0.08;   // samakan dengan LABA_BERSIH_PERSEN di renderKeuangan()
@@ -2845,7 +2881,7 @@
       const months = [];
       for (let i = 4; i >= 0; i--) {
         const d = new Date(y, m - i, 1);
-        months.push({ date: d, key: d.getFullYear() * 12 + d.getMonth(), total: 0, exp: 0, isCur: i === 0 });
+        months.push({ date: d, key: d.getFullYear() * 12 + d.getMonth(), total: 0, exp: 0, expT: { gaji: 0, operasional: 0, lainnya: 0 }, isCur: i === 0 });
       }
       const idx = new Map(months.map((mo, i) => [mo.key, i]));
       const cur = months[4], prev = months[3];
@@ -2863,6 +2899,7 @@
         else if (i === 3) prevDaily[d.getDate() - 1] += rev;
       });
       const expPrev = new Array(daysPrev).fill(0);
+      const expPrevT = { gaji: new Array(daysPrev).fill(0), operasional: new Array(daysPrev).fill(0), lainnya: new Array(daysPrev).fill(0) };
       if (expensesLoaded) {
         allExpenses.forEach(e => {
           if (!e.date || typeof e.date.toDate !== 'function') return;
@@ -2870,8 +2907,9 @@
           const i = idx.get(d.getFullYear() * 12 + d.getMonth());
           if (i === undefined) return;
           const amt = Number(e.amount) || 0;
-          if (i === 4) { if (d.getDate() <= today) months[i].exp += amt; }
-          else { months[i].exp += amt; if (i === 3) expPrev[d.getDate() - 1] += amt; }
+          const tk = (e.type === 'gaji' || e.type === 'operasional') ? e.type : 'lainnya';
+          if (i === 4) { if (d.getDate() <= today) { months[i].exp += amt; months[i].expT[tk] += amt; } }
+          else { months[i].exp += amt; months[i].expT[tk] += amt; if (i === 3) { expPrev[d.getDate() - 1] += amt; expPrevT[tk][d.getDate() - 1] += amt; } }
         });
       }
       const laba = (mo) => REV_LABA_PERSEN * mo.total - mo.exp;   // rumus yang sama dengan tab Keuangan
@@ -2882,10 +2920,13 @@
       const prevSame = cumPrev[sameDay - 1] || 0;
       const labaThis = laba(cur);
       const labaPrevSame = REV_LABA_PERSEN * prevSame - expPrev.slice(0, sameDay).reduce((a, v) => a + v, 0);
+      const sumTo = (arr, n) => arr.slice(0, n).reduce((a, v) => a + v, 0);
+      const prevSameT = { gaji: sumTo(expPrevT.gaji, sameDay), operasional: sumTo(expPrevT.operasional, sameDay), lainnya: sumTo(expPrevT.lainnya, sameDay) };
+      const prevSameExp = prevSameT.gaji + prevSameT.operasional + prevSameT.lainnya;
       const proj = (today >= 7 && thisTotal > 0) ? (today >= daysThis ? thisTotal : thisTotal / today * daysThis) : null;
       const partial = !!oldestSyncedSessionDate() && !fullSessionsArchive;
 
-      const sig = [revView, revMetric, today, months.map(mo => mo.total + ':' + mo.exp).join(','), prevSame, expensesLoaded ? 'e' : 'x', partial ? 'p' : 'f', chartIsDark() ? 'd' : 'l'].join('|');
+      const sig = [revView, revMetric, today, months.map(mo => mo.total + ':' + mo.exp + ':' + REV_EXP_TYPES.map(k => mo.expT[k]).join('/')).join(','), prevSame, prevSameExp, expensesLoaded ? 'e' : 'x', partial ? 'p' : 'f', chartIsDark() ? 'd' : 'l'].join('|');
       if (!force && sig === revCompareSig && (revCompareChart || revTigaChart)) return;
       revCompareSig = sig;
 
@@ -2909,6 +2950,29 @@
       document.getElementById('revViewTiga').hidden = revView !== 'tiga';
       if (revCompareChart) { revCompareChart.destroy(); revCompareChart = null; }
       if (revTigaChart) { revTigaChart.destroy(); revTigaChart = null; }
+      if (revExpChart) { revExpChart.destroy(); revExpChart = null; }
+      if (revExpTigaChart) { revExpTigaChart.destroy(); revExpTigaChart = null; }
+      // warna jenis pengeluaran: satu keluarga warna (bukan pelangi) — gaji paling pekat, operasional lebih muda, lainnya abu-abu
+      const expColor = { gaji: 'rgba(' + acc + ',.95)', operasional: 'rgba(' + acc + ',.5)', lainnya: dark ? '#6B7280' : '#A1A8B3' };
+      // pengeluaran: NAIK = jelek, jadi warnanya dibalik (naik merah, turun hijau)
+      const expDeltaPct = (id, nowV, baseV, ref) => {
+        const el = document.getElementById(id); el.className = 'rev-delta';
+        if (!expensesLoaded) { el.textContent = 'memuat…'; return; }
+        if (baseV > 0) { const diff = nowV - baseV; if (Math.abs(diff) < 1) { el.textContent = 'sama ' + ref; return; } el.classList.add(diff > 0 ? 'neg' : 'pos'); el.textContent = (diff > 0 ? '▲ ' : '▼ ') + revPct(diff / baseV * 100) + ' ' + ref; }
+        else if (nowV > 0) { el.textContent = 'Belum ada pembanding'; }
+        else { el.textContent = '—'; }
+      };
+      const expStackOpts = (tickFmt) => ({
+        responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: true, position: 'bottom', labels: { color: chartTextColor(), usePointStyle: true, boxWidth: 8, font } },
+          tooltip: { ...chartTooltipStyle(), displayColors: true, callbacks: { label: c => c.parsed.y > 0 ? ' ' + c.dataset.label + ': ' + revRp(c.parsed.y) : null } }
+        },
+        scales: {
+          y: { stacked: true, beginAtZero: true, border: { display: false }, grid: { color: chartGridColor() }, ticks: { color: chartTextColor(), maxTicksLimit: 5, callback: v => formatRupiahShort(v), font } },
+          x: { stacked: true, grid: { display: false }, ticks: { color: chartTextColor(), font } }
+        }
+      });
 
       if (revView === 'bulan') {
         const ref = 'vs ' + rng(sameDay, prev.date);
@@ -2931,6 +2995,40 @@
         const rows = [[mon(prev.date) + ' (' + rng(sameDay, prev.date).replace(' ' + monS(prev.date), '') + ')', revRp(prevSame)], ['Total ' + mon(prev.date), revRp(prevFull)]];
         if (proj !== null) rows.push(['Proyeksi akhir ' + mon(now), revRp(proj)]);
         document.getElementById('revRows').innerHTML = rows.map(r => '<div><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>').join('');
+
+        // ── Pengeluaran & Gaji: bulan ini (s/d hari ini) vs bulan lalu periode yang sama ──
+        const curExp = cur.exp, curGaji = cur.expT.gaji;
+        T('revExpLabel', 'Pengeluaran ' + rng(today, now));
+        T('revGajiLabel', 'Gaji ' + rng(today, now));
+        T('revExpNum', expensesLoaded ? revRp(curExp) : '—');
+        T('revGajiNum', expensesLoaded ? revRp(curGaji) : '—');
+        expDeltaPct('revExpDelta', curExp, prevSameExp, ref);
+        expDeltaPct('revGajiDelta', curGaji, prevSameT.gaji, ref);
+        const expRowsEl = document.getElementById('revExpRows');
+        if (!expensesLoaded) { expRowsEl.innerHTML = ''; }
+        else {
+          const rowHtml = REV_EXP_TYPES.map(k => {
+            const nowV = cur.expT[k], baseV = prevSameT[k], diff = nowV - baseV;
+            const pill = Math.abs(diff) < 1 ? '' : '<span class="rev-delta ' + (diff > 0 ? 'neg' : 'pos') + '">' + (diff > 0 ? '▲ ' : '▼ ') + revRp(Math.abs(diff)) + '</span>';
+            return '<div><span>' + REV_EXP_LABEL[k] + '</span><b>' + revRp(nowV) + pill + '</b></div>';
+          }).join('');
+          const baseRows = '<div><span>' + esc(mon(prev.date) + ' (' + rng(sameDay, prev.date).replace(' ' + monS(prev.date), '') + ')') + '</span><b>' + revRp(prevSameExp) + '</b></div>'
+            + '<div><span>Total pengeluaran ' + esc(mon(prev.date)) + '</span><b>' + revRp(prev.exp) + '</b></div>';
+          expRowsEl.innerHTML = rowHtml + baseRows;
+        }
+        const expWrap = document.getElementById('revExpChartWrap');
+        if (!expensesLoaded || (curExp === 0 && prevSameExp === 0)) { expWrap.style.display = 'none'; }
+        else {
+          expWrap.style.display = '';
+          revExpChart = new Chart(document.getElementById('revExpChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+              labels: [monS(prev.date) + ' ' + rng(sameDay, prev.date).replace(' ' + monS(prev.date), ''), monS(now) + ' ' + rng(today, now).replace(' ' + monS(now), '')],
+              datasets: REV_EXP_TYPES.map(k => ({ label: REV_EXP_LABEL[k], data: [prevSameT[k], cur.expT[k]], backgroundColor: expColor[k], borderRadius: 4, maxBarThickness: 64, stack: 'e' }))
+            },
+            options: expStackOpts()
+          });
+        }
 
         const wrap = document.getElementById('revChartWrap');
         if (thisTotal === 0 && prevFull === 0) { wrap.style.display = 'none'; }
@@ -3009,6 +3107,34 @@
                 x: { stacked: !isLaba, grid: { display: false }, ticks: { color: chartTextColor(), font } }
               }
             }
+          });
+        }
+      }
+
+      // ── Pengeluaran & Gaji (view 3 bulan) — dihitung dari allExpenses yang sudah dimuat, tanpa baca Firestore ──
+      if (revView === 'tiga') {
+        const fullM = months.slice(1, 4), shownM = months.slice(1);
+        const withD = fullM.filter(mo => mo.total > 0 || mo.exp > 0);
+        T('revAvgExp', (withD.length && expensesLoaded) ? revRp(withD.reduce((a, mo) => a + mo.exp, 0) / withD.length) : '—');
+        T('revAvgGaji', (withD.length && expensesLoaded) ? revRp(withD.reduce((a, mo) => a + mo.expT.gaji, 0) / withD.length) : '—');
+        document.getElementById('revExpTigaBody').innerHTML = expensesLoaded
+          ? [4, 3, 2, 1].map(i => {
+              const mo = months[i];
+              return '<tr><td>' + esc(mon(mo.date)) + (mo.isCur ? '<small>sampai tgl ' + today + '</small>' : '') + '</td>'
+                + REV_EXP_TYPES.map(k => '<td>' + revRp(mo.expT[k]) + '</td>').join('') + '<td><b>' + revRp(mo.exp) + '</b></td></tr>';
+            }).join('')
+          : '<tr><td colspan="5" class="rev-muted">memuat…</td></tr>';
+        const expTigaWrap = document.getElementById('revExpTigaWrap');
+        if (!expensesLoaded || shownM.every(mo => mo.exp === 0)) { expTigaWrap.style.display = 'none'; }
+        else {
+          expTigaWrap.style.display = '';
+          revExpTigaChart = new Chart(document.getElementById('revExpTigaChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+              labels: shownM.map(mo => monS(mo.date) + (mo.isCur ? '*' : '')),
+              datasets: REV_EXP_TYPES.map(k => ({ label: REV_EXP_LABEL[k], data: shownM.map(mo => mo.expT[k]), backgroundColor: expColor[k], borderRadius: 4, maxBarThickness: 56, stack: 'e' }))
+            },
+            options: expStackOpts()
           });
         }
       }
