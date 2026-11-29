@@ -1671,14 +1671,20 @@
     // di-fetch ulang tiap 15 menit — cukup sigap buat kebutuhan owner, tapi jauh
     // lebih hemat kuota dibanding dengerin real-time terus-menerus seharian.
     function startPeriodicRefresh() {
-      const REFRESH_MS = 15 * 60 * 1000;
+      const REFRESH_MS = 15 * 60 * 1000;       // notifikasi & pengeluaran (bisa diubah owner/HRD lain)
+      const SLOW_REFRESH_MS = 60 * 60 * 1000;  // daftar karyawan & akun live: jarang berubah, dan perubahan dari
+                                               // tab ini sudah langsung disegarkan setelah tombolnya ditekan
       let lastRefreshAt = Date.now();
+      let lastSlowRefreshAt = Date.now();
       function refreshAll() {
         lastRefreshAt = Date.now();
-        listenUsers();
         if (currentUserRole !== 'hrd') listenExpenses();
         listenNotifications();
-        listenLiveAccounts();
+        if (Date.now() - lastSlowRefreshAt >= SLOW_REFRESH_MS - 60 * 1000) {
+          lastSlowRefreshAt = Date.now();
+          listenUsers();
+          listenLiveAccounts();
+        }
       }
       // Tab yang lagi di background gak perlu narik data (hemat read). Begitu dibuka
       // lagi dan udah lewat 15 menit, langsung disegarkan.
@@ -2432,6 +2438,7 @@
       try {
         await updateDoc(doc(db, 'users', uid), { active: false, resignedAt: Timestamp.now() });
         showToast('Karyawan berhasil dinonaktifkan.');
+        listenUsers(); // segarkan daftar langsung (1x baca, hanya saat owner menekan tombol)
       } catch (err) { showToast('Gagal menonaktifkan: ' + err.message, true); }
     }
     window.resignEmployee = resignEmployee;
@@ -2442,6 +2449,7 @@
       try {
         await updateDoc(doc(db, 'users', uid), { active: true, resignedAt: null });
         showToast('Karyawan berhasil diaktifkan kembali.');
+        listenUsers();
       } catch (err) { showToast('Gagal mengaktifkan: ' + err.message, true); }
     }
     window.reactivateEmployee = reactivateEmployee;
@@ -2452,6 +2460,7 @@
       try {
         await deleteDoc(doc(db, 'users', uid));
         showToast('Data karyawan berhasil dihapus permanen.');
+        listenUsers();
       } catch (err) { showToast('Gagal menghapus: ' + err.message, true); }
     }
     window.deleteEmployeePermanent = deleteEmployeePermanent;
@@ -2488,6 +2497,7 @@
         }
         showToast(`Berhasil hapus total: profil + ${sessCount} riwayat sesi live "${name}".`);
         invalidateFullSessionsArchive();
+        listenUsers();
       } catch (err) { showToast('Gagal menghapus total: ' + err.message, true); }
     }
     window.purgeEmployeeData = purgeEmployeeData;
@@ -3491,6 +3501,7 @@
         if (selectedPhotoBase64) data.photoBase64 = selectedPhotoBase64;
         await setDoc(doc(db, 'users', uid), data);
         showToast('Karyawan berhasil ditambahkan.');
+        listenUsers();
         modalOverlay.classList.remove('show');
         document.getElementById('addForm').reset();
         selectedPhotoBase64 = null;
