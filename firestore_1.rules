@@ -1,39 +1,79 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
+    // ── helper functions ──
     function isSignedIn() {
       return request.auth != null;
     }
+    function myUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function myRole() {
+      return myUserDoc().role;
+    }
+    function isActiveEmployee() {
+      return myUserDoc().get('active', true) != false;
+    }
     function isOwner() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner';
+      return isSignedIn() && myRole() == 'owner';
     }
-
+    // HRD: setara owner buat operasional (karyawan, absensi, sesi live, akun
+    // live, riwayat edit) tapi TIDAK PERNAH boleh nyentuh koleksi expenses
+    // (gaji & pengeluaran) — itu diatur khusus di match /expenses/ di bawah,
+    // yang sengaja gak nyertain isHRD() sama sekali.
+    function isHRD() {
+      return isSignedIn() && myRole() == 'hrd';
+    }
+    function isManagement() {
+      return isOwner() || isHRD();
+    }
+    function isKaryawan() {
+      return isSignedIn() && myRole() == 'karyawan' && isActiveEmployee();
+    }
+    // ── users ──
     match /users/{userId} {
-      allow read: if isSignedIn();
-      allow write: if isOwner();
+      allow read: if isManagement() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update, delete: if isOwner();
     }
-
+    // ── sessions (data live/penjualan) ──
     match /sessions/{sessionId} {
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.uid == request.auth.uid;
-      allow update: if isSignedIn() && (
-        isOwner() ||
-        (resource.data.uid == request.auth.uid &&
-         !('approved' in request.resource.data.diff(resource.data).affectedKeys()))
-      );
+      allow read: if isManagement() || (isKaryawan() && resource.data.uid == request.auth.uid);
+      allow create: if isManagement()
+        || (isKaryawan()
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == 'active'
+            && request.resource.data.endTime == null);
+      allow update: if isManagement()
+        || (isKaryawan()
+            && resource.data.uid == request.auth.uid
+            && resource.data.status == 'active'
+            && request.resource.data.uid == request.auth.uid);
       allow delete: if isOwner();
     }
-
-    match /config/{configId} {
-      allow read: if isSignedIn();
-      allow write: if isOwner();
+    // ── expenses (pengeluaran & gaji) ── SENGAJA cuma isOwner(), HRD gak
+    // boleh baca/tulis sama sekali, ini yang bikin bagian Keuangan ketutup
+    // buat HRD walau dia punya akses dashboard owner.
+    match /expenses/{expenseId} {
+      allow read, create, update, delete: if isOwner();
     }
-
-    match /schedules/{scheduleId} {
-      allow read: if isSignedIn();
-      allow write: if isOwner();
+    // ── notifications (koreksi data antar owner) ──
+    match /notifications/{notifId} {
+      allow read, create: if isManagement();
+      allow update: if isManagement()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+      allow delete: if isOwner();
+    }
+    // ── sessionProofs (foto bukti live) ──
+    match /sessionProofs/{sessionId} {
+      allow read: if isManagement() || (isKaryawan() && resource.data.uid == request.auth.uid);
+      allow create: if isManagement() || (isKaryawan() && request.resource.data.uid == request.auth.uid);
+      allow update: if false;
+      allow delete: if isOwner();
+    }
+    // ── liveAccounts (daftar akun live yang dipilih karyawan) ──
+    match /liveAccounts/{accountId} {
+      allow read: if isManagement() || isKaryawan();
+      allow create, update, delete: if isOwner();
     }
   }
 }
