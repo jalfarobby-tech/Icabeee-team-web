@@ -1985,7 +1985,7 @@
         const diffs = [];
         if (n.before && n.after) {
           const fields = [
-            ['accountName', 'Akun'], ['revenue', 'Penghasilan'], ['viewers', 'Viewer'], ['notes', 'Catatan']
+            ['accountName', 'Akun'], ['revenue', 'Penghasilan'], ['viewers', 'Viewer'], ['notes', 'Catatan'], ['tanggal', 'Tanggal'], ['waktu', 'Waktu']
           ];
           fields.forEach(([key, label]) => {
             const before = n.before[key], after = n.after[key];
@@ -2024,7 +2024,7 @@
         return;
       }
       const fields = [
-        ['accountName', 'Akun'], ['revenue', 'Penghasilan'], ['viewers', 'Viewer'], ['notes', 'Catatan']
+        ['accountName', 'Akun'], ['revenue', 'Penghasilan'], ['viewers', 'Viewer'], ['notes', 'Catatan'], ['tanggal', 'Tanggal'], ['waktu', 'Waktu']
       ];
       const visible = allNotifications.slice(0, riwayatEditPageSize);
       tbody.innerHTML = visible.map(n => {
@@ -3638,6 +3638,7 @@
       const oldEnd = s?.endTime?.toDate();
       const before = {
         accountName: s?.accountName || '', revenue: s?.revenue ?? 0, viewers: s?.viewers ?? 0, notes: s?.notes || '',
+        tanggal: oldStart ? oldStart.toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}) : '-',
         waktu: oldStart && oldEnd ? `${oldStart.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})}-${oldEnd.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})}` : '-'
       };
       const accSelect = document.getElementById('editAccountId');
@@ -3648,7 +3649,7 @@
       const notes = document.getElementById('editNotes').value.trim();
 
       const payload = { accountId, accountName, revenue, viewers, notes };
-      let after = { accountName, revenue, viewers, notes, waktu: before.waktu };
+      let after = { accountName, revenue, viewers, notes, tanggal: before.tanggal, waktu: before.waktu };
 
       // Field waktu CUMA divalidasi & disimpan kalau sesinya udah selesai. Kalau
       // masih live, payload waktu sengaja gak disentuh sama sekali (bukan cuma
@@ -3664,6 +3665,7 @@
         if (isNaN(newStart) || isNaN(newEnd)) { showToast('Format tanggal/jam gak valid.', true); return; }
         payload.startTime = Timestamp.fromDate(newStart);
         payload.endTime = Timestamp.fromDate(newEnd);
+        after.tanggal = newStart.toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'});
         after.waktu = `${newStart.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})}-${newEnd.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})}`;
       }
 
