@@ -256,6 +256,27 @@
   .photo-upload input[type=file]{ position:absolute; inset:0; opacity:0; cursor:pointer; }
   .photo-upload img{ width:60px; height:60px; border-radius:50%; object-fit:cover; margin:0 auto; display:block; }
   .photo-upload p{ font-size:.75rem; color:var(--muted); margin-top:6px; }
+  .emp-cards{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }
+  .emp-card{ background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; cursor:pointer; transition:border-color .15s, transform .15s; }
+  .emp-card:hover{ border-color:var(--ink); }
+  .ec-top{ display:flex; align-items:center; gap:12px; }
+  .ec-top .avatar{ width:48px; height:48px; flex:none; }
+  .ec-id{ min-width:0; flex:1; }
+  .ec-name{ font-size:1rem; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+  .ec-role{ font-size:.8rem; color:var(--muted); margin-top:2px; }
+  .ec-chips{ display:flex; flex-wrap:wrap; gap:6px; }
+  .ec-chip{ font-size:.72rem; font-weight:600; padding:5px 10px; border-radius:99px; background:var(--bg); border:1px solid var(--border); }
+  .ec-info{ border-top:1px solid var(--border); }
+  .ec-info > div{ display:flex; justify-content:space-between; gap:14px; padding:8px 0; border-bottom:1px solid var(--border); font-size:.8rem; }
+  .ec-info > div:last-child{ border-bottom:0; }
+  .ec-info span{ color:var(--muted); flex:none; }
+  .ec-info b{ font-weight:600; text-align:right; overflow-wrap:anywhere; }
+  .ec-info b.empty{ color:var(--muted); font-weight:500; }
+  .ec-actions{ display:flex; gap:8px; margin-top:auto; }
+  .ec-actions button{ flex:1; padding:9px 10px; }
+  .sec-label{ font-size:.95rem; font-weight:700; }
+  .sec-label b{ font-weight:600; color:var(--muted); margin-left:4px; }
+  @media (max-width:520px){ .emp-cards{ grid-template-columns:1fr; } .emp-card{ padding:14px; } }
   .profile-btn{ padding:6px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--ink); font-family:var(--di); font-size:.72rem; font-weight:600; cursor:pointer; }
   .profile-btn:hover{ border-color:var(--ink); }
   .emp-actions{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
@@ -1081,14 +1102,10 @@
         <!-- ═══ KARYAWAN ═══ -->
         <div class="tab-panel" id="panel-karyawan">
           <div class="section-title">
+            <span class="sec-label">Karyawan aktif<b id="empCount"></b></span>
             <button class="btn" id="addEmpBtn" style="margin-left:auto;">+ Tambah Karyawan</button>
           </div>
-          <div class="emp-table-wrap">
-            <table>
-              <thead><tr><th>Nama</th><th>Status</th><th>Jam Kerja</th><th>Aksi</th></tr></thead>
-              <tbody id="empTableBody"><tr><td colspan="4" class="empty-state">Belum ada karyawan terdaftar</td></tr></tbody>
-            </table>
-          </div>
+          <div class="emp-cards" id="empCards"><div class="empty-state">Belum ada karyawan terdaftar</div></div>
 
           <div class="former-section-title">Riwayat Karyawan (Nonaktif / Resign)</div>
           <p style="font-size:.78rem; color:var(--muted); margin:-8px 0 16px;">Karyawan yang dinonaktifkan gak ikut kehapus datanya — histori sesi live & penjualan mereka tetap tersimpan di sini buat pantau perputaran tim.</p>
@@ -1412,10 +1429,8 @@
         </div>
         <label>Alamat domisili</label>
         <textarea id="pfAddress" maxlength="250" placeholder="contoh: Jl. Sudirman No. 10, Kota Jambi"></textarea>
-        <div class="pf-two">
-          <div><label>Nama ayah</label><input type="text" id="pfFather" maxlength="80"></div>
-          <div><label>Nama ibu</label><input type="text" id="pfMother" maxlength="80"></div>
-        </div>
+        <label>Nama ayah</label>
+        <input type="text" id="pfFather" maxlength="80">
         <div class="modal-btns">
           <button type="button" class="cancel" id="pfCancelEdit">Batal</button>
           <button type="submit" class="confirm" id="pfSaveBtn">Simpan</button>
@@ -2479,29 +2494,37 @@
     }
 
     function renderEmployeeTable() {
-      const tbody = document.getElementById('empTableBody');
+      const box = document.getElementById('empCards');
+      if (!box) return;
       const uids = Object.keys(allUsers).filter(uid => allUsers[uid].active !== false);
-      if (uids.length === 0) { tbody.innerHTML = '<tr><td colspan="4" class="empty-state">Belum ada karyawan terdaftar</td></tr>'; return; }
-      tbody.innerHTML = '';
-      uids.forEach((uid) => {
-        const user = allUsers[uid];
+      document.getElementById('empCount').textContent = uids.length ? ' · ' + uids.length : '';
+      if (uids.length === 0) { box.innerHTML = '<div class="empty-state">Belum ada karyawan terdaftar</div>'; return; }
+      const canEdit = currentUserRole === 'owner';
+      // satu kali set innerHTML, semua data dari memori (allUsers & sesi yang sudah dimuat): 0 read tambahan
+      box.innerHTML = uids.map((uid) => {
+        const user = allUsers[uid], pf = user.profile || {};
         const activeSession = allSessions.find(s => s.uid === uid && s.status === 'active');
-        const completedSessions = sessionsBase().filter(s => s.uid === uid && s.status === 'selesai');
-        const totalMinutes = completedSessions.reduce((sum, s) => {
+        const totalMinutes = sessionsBase().filter(s => s.uid === uid && s.status === 'selesai').reduce((sum, s) => {
           if (!s.startTime || !s.endTime) return sum;
           return sum + Math.round((s.endTime.toDate() - s.startTime.toDate()) / 60000);
         }, 0);
         const h = Math.floor(totalMinutes / 60), m = totalMinutes % 60;
-
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td><div class="emp-name-cell">${avatarHtml(user, 30)}<span>${esc(user.name)}</span></div></td>
-          <td><span class="status-pill ${activeSession ? 'on' : 'off'}"><span class="dot2"></span>${activeSession ? 'Sedang Live' : 'Tidak Live'}</span></td>
-          <td>${h}j ${m}m</td>
-          <td><div class="emp-actions"><button class="profile-btn" onclick="window.openProfile('${jsId(uid)}')" title="Lihat / isi profil karyawan">Profil</button><button class="resign-btn" onclick="window.resignEmployee('${jsId(uid)}')" title="Nonaktifkan karyawan ini">Nonaktifkan</button></div></td>
-        `;
-        tbody.appendChild(tr);
-      });
+        const masa = pf.joinDate ? pfMasaKerja(pf.joinDate) : '';
+        const lahir = [pf.birthPlace, pf.birthDate ? pfTgl(pf.birthDate) : ''].filter(Boolean).join(', ');
+        const usia = pf.birthDate ? pfUsia(pf.birthDate) : '';
+        const info = (label, val) => '<div><span>' + label + '</span><b' + (val ? '' : ' class="empty"') + '>' + (val ? esc(val) : 'Belum diisi') + '</b></div>';
+        const id = jsId(uid);
+        return '<div class="emp-card" onclick="window.openProfile(\'' + id + '\')">'
+          + '<div class="ec-top">' + avatarHtml(user, 48)
+          + '<div class="ec-id"><div class="ec-name">' + esc(pf.fullName || user.name) + '</div><div class="ec-role">' + esc(pf.position || 'Jabatan belum diisi') + '</div></div>'
+          + '<span class="status-pill ' + (activeSession ? 'on' : 'off') + '"><span class="dot2"></span>' + (activeSession ? 'Live' : 'Offline') + '</span></div>'
+          + '<div class="ec-chips">' + (pf.joinDate ? '<span class="ec-chip">Bergabung ' + esc(pfTgl(pf.joinDate)) + (masa ? ' · ' + esc(masa) : '') + '</span>' : '<span class="ec-chip">Tanggal bergabung belum diisi</span>')
+          + '<span class="ec-chip">' + h + 'j ' + m + 'm jam live</span></div>'
+          + '<div class="ec-info">' + info('Tempat, tgl lahir', lahir ? lahir + (usia ? ' (' + usia + ')' : '') : '') + info('Domisili', pf.address) + info('Nama ayah', pf.fatherName) + '</div>'
+          + '<div class="ec-actions"><button class="profile-btn" onclick="event.stopPropagation();window.openProfile(\'' + id + '\')">' + (canEdit ? 'Lihat / Edit' : 'Lihat profil') + '</button>'
+          + '<button class="resign-btn" onclick="event.stopPropagation();window.resignEmployee(\'' + id + '\')" title="Nonaktifkan karyawan ini">Nonaktifkan</button></div>'
+          + '</div>';
+      }).join('');
     }
 
     function renderFormerEmployeeTable() {
@@ -2575,7 +2598,6 @@
         + row('Tempat, tanggal lahir', lahir ? lahir + (usia ? ' (' + usia + ')' : '') : '')
         + row('Alamat domisili', pf.address)
         + row('Nama ayah', pf.fatherName)
-        + row('Nama ibu', pf.motherName)
         + '</div>'
         + '<p class="pf-privacy">Data pribadi ini hanya untuk internal (owner &amp; HRD). Untuk promosi, pakai tombol "Salin info promosi" yang hanya berisi nama, jabatan, dan lama bergabung.</p>'
         + '<div class="modal-btns wrap"><button type="button" class="cancel" id="pfClose">Tutup</button>'
@@ -2606,7 +2628,6 @@
       document.getElementById('pfJoinDate').value = pf.joinDate || '';
       document.getElementById('pfAddress').value = pf.address || '';
       document.getElementById('pfFather').value = pf.fatherName || '';
-      document.getElementById('pfMother').value = pf.motherName || '';
       document.getElementById('profileView').hidden = true;
       document.getElementById('profileForm').hidden = false;
     }
@@ -2616,12 +2637,13 @@
       e.preventDefault();
       if (currentUserRole !== 'owner' || !profileUid) return;
       const v = (id) => document.getElementById(id).value.trim();
-      const profile = { fullName: v('pfFullName'), birthPlace: v('pfBirthPlace'), birthDate: v('pfBirthDate'), position: v('pfPosition'), joinDate: v('pfJoinDate'), address: v('pfAddress'), fatherName: v('pfFather'), motherName: v('pfMother') };
+      const profile = { fullName: v('pfFullName'), birthPlace: v('pfBirthPlace'), birthDate: v('pfBirthDate'), position: v('pfPosition'), joinDate: v('pfJoinDate'), address: v('pfAddress'), fatherName: v('pfFather') };
       const btn = document.getElementById('pfSaveBtn'); if (btn.disabled) return; btn.disabled = true;
       try {
         await updateDoc(doc(db, 'users', profileUid), { profile });
         allUsers[profileUid] = { ...allUsers[profileUid], profile };   // perbarui dari memori, tanpa baca ulang Firestore
         showToast('Profil karyawan tersimpan.');
+        renderEmployeeTable(); renderFormerEmployeeTable();
         document.getElementById('profileForm').hidden = true; document.getElementById('profileView').hidden = false;
         renderProfileView();
       } catch (err) { showToast('Gagal menyimpan profil: ' + err.message, true); }
