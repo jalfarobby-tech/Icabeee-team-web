@@ -1796,16 +1796,16 @@
     // lebih hemat kuota dibanding dengerin real-time terus-menerus seharian.
     function startPeriodicRefresh() {
       const REFRESH_MS = 15 * 60 * 1000;       // notifikasi & pengeluaran (bisa diubah owner/HRD lain)
-      const SLOW_REFRESH_MS = 60 * 60 * 1000;  // daftar karyawan & akun live: jarang berubah, dan perubahan dari
-                                               // tab ini sudah langsung disegarkan setelah tombolnya ditekan
+      const SLOW_REFRESH_MS = 60 * 60 * 1000;  // daftar karyawan, akun live & pengeluaran: jarang berubah, dan perubahan dari
+                                               // tab ini sudah langsung disegarkan setelah disimpan/dihapus (pengeluaran hanya bisa diubah owner)
       let lastRefreshAt = Date.now();
       let lastSlowRefreshAt = Date.now();
       function refreshAll() {
         lastRefreshAt = Date.now();
-        if (currentUserRole !== 'hrd') listenExpenses();
-        listenNotifications();
+        listenNotifications();   // bisa dibuat owner/HRD lain, jadi tetap tiap 15 menit
         if (Date.now() - lastSlowRefreshAt >= SLOW_REFRESH_MS - 60 * 1000) {
           lastSlowRefreshAt = Date.now();
+          if (currentUserRole !== 'hrd') listenExpenses();
           listenUsers();
           listenLiveAccounts();
         }

@@ -928,7 +928,10 @@
     // keduanya berbagi SATU query: panggilan yang datang bersamaan menunggu hasil yang sama.
     let mySessionsInflight = null;
     let lastHeavyLoadAt = Date.now();
-    const HEAVY_REFRESH_MS = 5 * 60 * 1000; // resync (balik ke tab) cuma muat ulang daftar besar kalau sudah > 5 menit
+    // Daftar besar (sampai 1000 sesi) hanya berubah kalau karyawan menyelesaikan live (sudah ada refresh sendiri) atau owner
+    // mengoreksi data. Jadi saat balik ke tab, cukup muat ulang kalau sudah > 30 menit (sebelumnya 5 menit) — hemat banyak read
+    // karena karyawan sering bolak-balik ke app TikTok saat live.
+    const HEAVY_REFRESH_MS = 30 * 60 * 1000;
     function fetchMySessions() {
       if (!mySessionsInflight) {
         const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), orderBy('startTime', 'desc'), limit(1000));
