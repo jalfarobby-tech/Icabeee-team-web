@@ -341,6 +341,10 @@
   /* ═══ Penyempurnaan: ringkasan, riwayat ringan ═══ */
   .lifetime{ margin-top:12px; font-size:.8rem; color:var(--muted); }
   .lifetime b{ color:var(--ink); font-weight:700; font-variant-numeric:tabular-nums; }
+  .sync-info{ margin-top:6px; font-size:.74rem; color:var(--muted); line-height:1.55; }
+  .sync-info b{ color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+  .sync-link{ background:none; border:0; padding:0; font:inherit; font-weight:600; color:var(--coral); cursor:pointer; text-decoration:underline; }
+  .sync-link:disabled{ opacity:.55; cursor:default; text-decoration:none; }
   .period-card .p-sub{ min-height:1.1em; }
   /* riwayat: baris bergaris tipis, bukan kartu bertumpuk */
   #historyList .history-item{ border:0; border-bottom:1px solid var(--border); border-radius:0; background:transparent; box-shadow:none; padding:14px 2px; }
@@ -406,6 +410,7 @@
             <div class="card period-card month"><div class="p-label" id="periodMonthLabel">Bulan ini</div><div class="p-num" id="periodMonthRevenue">—</div><div class="p-sub" id="periodMonthSessions">&nbsp;</div></div>
           </div>
           <div class="lifetime">Sepanjang waktu: <b id="statMySessions">—</b> sesi live · <b id="statMyHours">—</b> kerja</div>
+          <div class="sync-info" id="syncInfo">Diperbarui <b id="syncInfoTime">—</b>. Kalau owner baru mengoreksi datamu, perubahannya bisa tampil sampai <span id="syncInfoMenit">30</span> menit. <button type="button" class="sync-link" id="refreshStatsBtn">Perbarui sekarang</button></div>
         </div>
 
         <div class="section-block">
@@ -1006,7 +1011,23 @@
       document.getElementById('periodMonthLabel').textContent = 'Bulan ini (' + new Date().toLocaleDateString('id-ID', { month: 'long' }) + ')';
       countUp(document.getElementById('periodMonthRevenue'), monthRevenue);
       document.getElementById('periodMonthSessions').textContent = monthSessions.length + ' sesi';
+      document.getElementById('syncInfoTime').textContent = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace(':', '.');
     }
+
+    // Tombol "Perbarui sekarang": memuat ulang daftar besar HANYA kalau karyawan menekan (jeda 60 detik agar tidak dispam).
+    // Memakai satu query bersama (fetchMySessions) sehingga statistik + absensi + riwayat tidak membaca dobel.
+    (function () {
+      const btn = document.getElementById('refreshStatsBtn'); if (!btn) return;
+      document.getElementById('syncInfoMenit').textContent = Math.round(HEAVY_REFRESH_MS / 60000);
+      btn.addEventListener('click', async () => {
+        if (btn.disabled || !currentUser) return;
+        if (!navigator.onLine) { showToast('Kamu lagi offline. Coba lagi setelah internet nyambung.', true); return; }
+        btn.disabled = true; btn.textContent = 'Memperbarui…';
+        try { listenHistory(); listenAttendanceSessions(); await listenStats(); showToast('Data diperbarui.'); }
+        catch (e) { showToast('Gagal memperbarui. Coba lagi sebentar.', true); }
+        setTimeout(() => { btn.disabled = false; btn.textContent = 'Perbarui sekarang'; }, 60000);
+      });
+    })();
 
     // ── absensi otomatis (tercatat langsung dari sesi live) ──
     // Dulu onSnapshot, sekarang getDocs sekali fetch — sama alasannya kayak
