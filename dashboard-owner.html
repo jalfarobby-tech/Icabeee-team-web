@@ -11,7 +11,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
   // Fallback: kalau CDN utama gagal (diblokir/koneksi bermasalah), coba CDN cadangan.
   window.addEventListener('DOMContentLoaded', function () {
@@ -3525,6 +3524,26 @@
       riwayatPageSize = 25; renderSessionsTable();
     });
 
+    // ExcelJS (~900 KB) cuma dipakai saat tombol ekspor ditekan, jadi dimuat saat dibutuhkan saja (bukan tiap dashboard dibuka).
+    // Kalau CDN utama gagal, otomatis coba CDN cadangan.
+    function loadExcelJS() {
+      if (window.ExcelJS) return Promise.resolve();
+      if (loadExcelJS._p) return loadExcelJS._p;
+      const urls = ['https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'];
+      loadExcelJS._p = new Promise((resolve, reject) => {
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) { loadExcelJS._p = null; reject(new Error('Library Excel gagal dimuat. Cek koneksi internet lalu coba lagi.')); return; }
+          const sc = document.createElement('script'); sc.src = urls[i++];
+          sc.onload = () => { if (window.ExcelJS) resolve(); else next(); };
+          sc.onerror = () => { sc.remove(); next(); };
+          document.head.appendChild(sc);
+        };
+        next();
+      });
+      return loadExcelJS._p;
+    }
+
     // ── Export Excel (.xlsx) ──
     document.getElementById('exportCsvBtn').addEventListener('click', async () => {
       const btn = document.getElementById('exportCsvBtn');
@@ -3540,6 +3559,7 @@
       btn.textContent = 'Menyiapkan file…';
 
       try {
+        await loadExcelJS();
         const workbook = new ExcelJS.Workbook();
         workbook.creator = 'ICABEEE Dashboard';
         workbook.created = new Date();
