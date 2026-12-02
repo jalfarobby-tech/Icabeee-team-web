@@ -277,6 +277,8 @@
   .sec-label{ font-size:.95rem; font-weight:700; }
   .sec-label b{ font-weight:600; color:var(--muted); margin-left:4px; }
   @media (max-width:520px){ .emp-cards{ grid-template-columns:1fr; } .emp-card{ padding:14px; } }
+  .link-btn{ background:none; border:0; padding:0; font:inherit; font-weight:600; color:var(--coral); cursor:pointer; text-decoration:underline; }
+  .periode-hint{ font-size:.74rem; color:var(--muted); line-height:1.5; margin:-6px 0 14px; }
   .profile-btn{ padding:6px 12px; border-radius:8px; border:1px solid var(--border); background:var(--card); color:var(--ink); font-family:var(--di); font-size:.72rem; font-weight:600; cursor:pointer; }
   .profile-btn:hover{ border-color:var(--ink); }
   .emp-actions{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
@@ -1247,12 +1249,16 @@
               <div class="rev-sub" id="revExpSub">
                 <h5 class="rev-sub-title">Pengeluaran &amp; Gaji</h5>
                 <div class="exp-hero">
-                  <span class="rev-metric-label">Total pengeluaran bulan ini</span>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <span class="rev-metric-label" id="revExpHeroLabel">Pengeluaran bulan lalu</span>
+                    <span class="ec-chip" id="revExpFinal">—</span>
+                  </div>
                   <b class="rev-metric-num" id="revExpNum">—</b>
                   <div class="rev-prog"><i id="revExpBar"></i></div>
                   <span class="rev-exp-sub" id="revExpSubTxt">—</span>
                 </div>
                 <div class="exp-list" id="revExpRows"></div>
+                <p class="rev-hint" id="revExpCurNote"></p>
               </div>
             </div>
 
@@ -1400,8 +1406,11 @@
         <input type="text" id="expenseTitle" required placeholder="contoh: Gaji Siti Aminah - Juli, atau Beli ATK">
         <label>Jumlah (Rp)</label>
         <input type="text" inputmode="numeric" id="expenseAmount" required placeholder="contoh: 1.500.000">
-        <label>Tanggal</label>
+        <label>Tanggal bayar</label>
         <input type="date" id="expenseDate" required>
+        <label>Dibebankan ke bulan</label>
+        <select id="expensePeriode" required></select>
+        <div class="periode-hint" id="expensePeriodeHint"></div>
         <div class="modal-btns">
           <button type="button" class="cancel" id="cancelExpense">Batal</button>
           <button type="submit" class="confirm">Simpan</button>
@@ -1425,8 +1434,10 @@
         </div>
         <div class="pf-two">
           <div><label>Jabatan</label><input type="text" id="pfPosition" maxlength="40" placeholder="contoh: Host Live"></div>
-          <div><label>Tanggal bergabung</label><input type="date" id="pfJoinDate"></div>
+          <div><label>Lokasi kerja</label><input type="text" id="pfLocation" maxlength="40" list="pfLocList" placeholder="pilih atau ketik"><datalist id="pfLocList"><option value="Jambi"><option value="Bandung"></datalist></div>
         </div>
+        <label>Tanggal bergabung</label>
+        <input type="date" id="pfJoinDate">
         <label>Alamat domisili</label>
         <textarea id="pfAddress" maxlength="250" placeholder="contoh: Jl. Sudirman No. 10, Kota Jambi"></textarea>
         <label>Nama ayah</label>
@@ -2516,7 +2527,7 @@
         const id = jsId(uid);
         return '<div class="emp-card" onclick="window.openProfile(\'' + id + '\')">'
           + '<div class="ec-top">' + avatarHtml(user, 48)
-          + '<div class="ec-id"><div class="ec-name">' + esc(pf.fullName || user.name) + '</div><div class="ec-role">' + esc(pf.position || 'Jabatan belum diisi') + '</div></div>'
+          + '<div class="ec-id"><div class="ec-name">' + esc(pf.fullName || user.name) + '</div><div class="ec-role">' + esc(pf.position || 'Jabatan belum diisi') + (pf.location ? ' · ' + esc(pf.location) : '') + '</div></div>'
           + '<span class="status-pill ' + (activeSession ? 'on' : 'off') + '"><span class="dot2"></span>' + (activeSession ? 'Live' : 'Offline') + '</span></div>'
           + '<div class="ec-chips">' + (pf.joinDate ? '<span class="ec-chip">Bergabung ' + esc(pfTgl(pf.joinDate)) + (masa ? ' · ' + esc(masa) : '') + '</span>' : '<span class="ec-chip">Tanggal bergabung belum diisi</span>')
           + '<span class="ec-chip">' + h + 'j ' + m + 'm jam live</span></div>'
@@ -2591,9 +2602,10 @@
       const row = (label, val) => '<div class="pf-row"><span class="pf-label">' + label + '</span><span class="pf-value' + (val ? '' : ' empty') + '">' + (val ? esc(val) : 'Belum diisi') + '</span></div>';
       const isOwnerNow = currentUserRole === 'owner';
       document.getElementById('profileView').innerHTML =
-        '<div class="pf-head">' + avatarHtml(u, 56) + '<div><div class="pf-name">' + esc(nama) + '</div><div class="pf-role">' + esc(pf.position || 'Jabatan belum diisi') + (u.active === false ? ' · Nonaktif' : '') + '</div></div></div>'
+        '<div class="pf-head">' + avatarHtml(u, 56) + '<div><div class="pf-name">' + esc(nama) + '</div><div class="pf-role">' + esc(pf.position || 'Jabatan belum diisi') + (pf.location ? ' · ' + esc(pf.location) : '') + (u.active === false ? ' · Nonaktif' : '') + '</div></div></div>'
         + (joinTxt ? '<span class="pf-tenure">Bergabung ' + esc(joinTxt) + (masa ? ' · ' + esc(masa) : '') + '</span>' : '')
         + '<div class="pf-list">'
+        + row('Lokasi kerja', pf.location)
         + row('Nama lengkap', pf.fullName)
         + row('Tempat, tanggal lahir', lahir ? lahir + (usia ? ' (' + usia + ')' : '') : '')
         + row('Alamat domisili', pf.address)
@@ -2625,6 +2637,7 @@
       document.getElementById('pfBirthPlace').value = pf.birthPlace || '';
       document.getElementById('pfBirthDate').value = pf.birthDate || '';
       document.getElementById('pfPosition').value = pf.position || '';
+      document.getElementById('pfLocation').value = pf.location || '';
       document.getElementById('pfJoinDate').value = pf.joinDate || '';
       document.getElementById('pfAddress').value = pf.address || '';
       document.getElementById('pfFather').value = pf.fatherName || '';
@@ -2637,7 +2650,7 @@
       e.preventDefault();
       if (currentUserRole !== 'owner' || !profileUid) return;
       const v = (id) => document.getElementById(id).value.trim();
-      const profile = { fullName: v('pfFullName'), birthPlace: v('pfBirthPlace'), birthDate: v('pfBirthDate'), position: v('pfPosition'), joinDate: v('pfJoinDate'), address: v('pfAddress'), fatherName: v('pfFather') };
+      const profile = { fullName: v('pfFullName'), birthPlace: v('pfBirthPlace'), birthDate: v('pfBirthDate'), position: v('pfPosition'), location: v('pfLocation'), joinDate: v('pfJoinDate'), address: v('pfAddress'), fatherName: v('pfFather') };
       const btn = document.getElementById('pfSaveBtn'); if (btn.disabled) return; btn.disabled = true;
       try {
         await updateDoc(doc(db, 'users', profileUid), { profile });
@@ -3017,10 +3030,30 @@
       return { totalPendapatan, totalSesi: sessions.length, perEmployee, perDay };
     }
 
+    // ── Bulan beban: pengeluaran dibebankan ke bulan pendapatan yang membiayainya, terpisah dari tanggal bayar ──
+    // Otomatis: gaji & operasional (termasuk katering) → bulan SEBELUM tanggal bayar; lainnya → bulan yang sama.
+    function periodeValid(p) { return /^\d{4}-(0[1-9]|1[0-2])$/.test(p || ''); }
+    function periodeOtomatis(type, dateIso) {
+      const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(dateIso || ''); if (!m) return '';
+      let y = +m[1], mo = +m[2];
+      if (type === 'gaji' || type === 'operasional') { mo--; if (mo < 1) { mo = 12; y--; } }
+      return y + '-' + String(mo).padStart(2, '0');
+    }
+    function periodeLabel(p) { const m = /^(\d{4})-(\d{2})$/.exec(p || ''); return m ? PF_BULAN[+m[2] - 1] + ' ' + m[1] : ''; }
+    // Tanggal efektif untuk laporan: data lama (tanpa periode) pakai tanggalnya; kalau bulan beban = bulan tanggal bayar tidak digeser;
+    // kalau beda, digeser ke akhir bulan beban supaya masuk laporan bulan itu.
+    function expDate(e) {
+      const d = e && e.date && typeof e.date.toDate === 'function' ? e.date.toDate() : null;
+      if (!d || !periodeValid(e.periode)) return d;
+      const py = +e.periode.slice(0, 4), pm = +e.periode.slice(5, 7);
+      if (py === d.getFullYear() && pm === d.getMonth() + 1) return d;
+      return new Date(py, pm, 0, 12, 0, 0);
+    }
+
     function computeExpenses() {
       let expenses = allExpenses;
-      if (keuFilterStart) expenses = expenses.filter(e => e.date && e.date.toDate() >= keuFilterStart);
-      if (keuFilterEnd) expenses = expenses.filter(e => e.date && e.date.toDate() <= keuFilterEnd);
+      if (keuFilterStart) expenses = expenses.filter(e => { const d = expDate(e); return d && d >= keuFilterStart; });
+      if (keuFilterEnd) expenses = expenses.filter(e => { const d = expDate(e); return d && d <= keuFilterEnd; });
       const total = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
       return { expenses, total };
     }
@@ -3033,6 +3066,7 @@
     // Buat role HRD fungsi ini langsung keluar & kartunya tetap hidden — gak pernah dihitung.
     let revCompareChart = null, revTigaChart = null, revExpChart = null, revExpTigaChart = null, revCompareSig = '';
     const REV_EXP_TYPES = ['gaji', 'operasional', 'lainnya'];
+    const REV_HARI_FINAL = 26;   // mulai tanggal ini pengeluaran bulan lalu dianggap final (setelah gajian terakhir dicatat)
     const REV_EXP_LABEL = { gaji: 'Gaji', operasional: 'Operasional', lainnya: 'Lainnya' };
     let revView = 'bulan', revMetric = 'pendapatan';
     try { if (localStorage.getItem('icabeee-rev-view') === 'tiga') revView = 'tiga'; } catch (e) {}
@@ -3086,8 +3120,8 @@
       const expPrev = new Array(daysPrev).fill(0);
       if (expensesLoaded) {
         allExpenses.forEach(e => {
-          if (!e.date || typeof e.date.toDate !== 'function') return;
-          const d = e.date.toDate();
+          const d = expDate(e);
+          if (!d) return;
           const i = idx.get(d.getFullYear() * 12 + d.getMonth());
           if (i === undefined) return;
           const amt = Number(e.amount) || 0;
@@ -3172,27 +3206,34 @@
         if (proj !== null) rows.push(['Proyeksi akhir ' + mon(now), revRp(proj)]);
         document.getElementById('revRows').innerHTML = rows.map(r => '<div><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>').join('');
 
-        // ── Pengeluaran & Gaji: total bulan ini vs total bulan lalu + rincian per jenis (tanpa query baru) ──
-        const curExpAll = REV_EXP_TYPES.reduce((a, k) => a + cur.expT[k], 0);
-        const prevExpAll = REV_EXP_TYPES.reduce((a, k) => a + prev.expT[k], 0);
-        T('revExpNum', expensesLoaded ? revRp(curExpAll) : '—');
+        // ── Pengeluaran & Gaji menurut BULAN BEBAN: pembanding utama = bulan lalu vs bulan sebelumnya (tanpa query baru) ──
+        // Karena gaji/operasional dibebankan ke bulan sebelum tanggal bayar, bulan berjalan selalu belum lengkap.
+        const last2 = months[2];
+        const sumT = (mo) => REV_EXP_TYPES.reduce((a, k) => a + mo.expT[k], 0);
+        const lastTot = sumT(prev), last2Tot = sumT(last2), curTot = sumT(cur);
+        const final = today >= REV_HARI_FINAL;
+        T('revExpHeroLabel', 'Pengeluaran ' + mon(prev.date));
+        T('revExpFinal', expensesLoaded ? (final ? 'Final' : 'Belum final') : '—');
+        T('revExpNum', expensesLoaded ? revRp(lastTot) : '—');
         const bar = document.getElementById('revExpBar'), txt = document.getElementById('revExpSubTxt');
         txt.className = 'rev-exp-sub';
         if (!expensesLoaded) { bar.style.width = '0'; txt.textContent = 'memuat…'; }
-        else if (prevExpAll > 0) {
-          const over = curExpAll > prevExpAll;
-          bar.style.width = Math.min(curExpAll / prevExpAll * 100, 100) + '%';
+        else if (last2Tot > 0) {
+          const over = lastTot > last2Tot;
+          bar.style.width = Math.min(lastTot / last2Tot * 100, 100) + '%';
           bar.style.background = over ? 'var(--neg)' : 'rgb(' + acc + ')';
-          if (over) { txt.classList.add('over'); txt.textContent = 'Sudah melewati total ' + mon(prev.date) + ' (' + revRp(prevExpAll) + ')'; }
-          else { txt.textContent = Math.round(curExpAll / prevExpAll * 100) + '% dari total ' + mon(prev.date) + ' (' + revRp(prevExpAll) + ')'; }
+          if (over) { txt.classList.add('over'); txt.textContent = 'Lebih tinggi dari ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')'; }
+          else { txt.textContent = Math.round(lastTot / last2Tot * 100) + '% dari ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')'; }
         } else {
           bar.style.width = '0';
-          txt.textContent = curExpAll > 0 ? mon(prev.date) + ' belum ada data' : 'Belum ada pengeluaran bulan ini';
+          txt.textContent = lastTot > 0 ? mon(last2.date) + ' belum ada data' : 'Belum ada pengeluaran ' + mon(prev.date);
         }
         document.getElementById('revExpRows').innerHTML = expensesLoaded
           ? REV_EXP_TYPES.map(k => '<div class="exp-row"><span class="exp-name"><i class="exp-dot" style="background:' + expColor[k] + '"></i>' + REV_EXP_LABEL[k] + '</span>'
-              + '<span class="exp-vals"><b>' + revRp(cur.expT[k]) + '</b><small>' + esc(monS(prev.date)) + ': ' + revRp(prev.expT[k]) + '</small></span></div>').join('')
+              + '<span class="exp-vals"><b>' + revRp(prev.expT[k]) + '</b><small>' + esc(monS(last2.date)) + ': ' + revRp(last2.expT[k]) + '</small></span></div>').join('')
           : '';
+        T('revExpCurNote', !expensesLoaded ? '' : (final ? '' : 'Belum final: masih ada gaji bulan ini yang dibebankan ke ' + mon(prev.date) + '. ')
+          + mon(cur.date) + ' sejauh ini ' + revRp(curTot) + '; gaji dan operasional dibebankan ke bulan sebelum tanggal bayar, jadi bulan ini terisi bulan depan.');
 
         const wrap = document.getElementById('revChartWrap');
         if (thisTotal === 0 && prevFull === 0) { wrap.style.display = 'none'; }
@@ -3379,9 +3420,12 @@
       tbody.innerHTML = visible.map(e => {
         const dateStr = e.date ? e.date.toDate().toLocaleDateString('id-ID', { day:'numeric', month:'short', year:'numeric' }) : '-';
         const type = e.type || 'lainnya';
+        const dd = e.date && e.date.toDate ? e.date.toDate() : null;
+        const beda = periodeValid(e.periode) && dd && e.periode !== (dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0'));
+        const bebanTxt = beda ? '<br><small style="color:var(--muted)">Beban: ' + esc(periodeLabel(e.periode)) + '</small>' : '';
         return `
           <tr>
-            <td>${dateStr}</td>
+            <td>${dateStr}${bebanTxt}</td>
             <td><span class="expense-type-pill ${esc(type)}">${esc(typeLabel[type] || 'Lainnya')}</span></td>
             <td>${esc(e.title || '-')}</td>
             <td>Rp ${Math.round(Number(e.amount) || 0).toLocaleString('id-ID')}</td>
@@ -3420,6 +3464,10 @@
       document.getElementById('expenseAmount').value = Math.round(Number(e.amount) || 0).toLocaleString('id-ID');
       const d = e.date ? e.date.toDate() : new Date();
       document.getElementById('expenseDate').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      { const di = document.getElementById('expenseDate').value, auto = periodeOtomatis(e.type || 'lainnya', di);
+        if (periodeValid(e.periode)) { expensePeriodeManual = e.periode !== auto; fillPeriodeOptions(e.periode); updatePeriodeHint(false); }
+        else { expensePeriodeManual = true; fillPeriodeOptions(di.slice(0, 7)); updatePeriodeHint(true); }   // catatan lama: ikut bulan tanggalnya, tidak digeser
+      }
       document.getElementById('expenseModalTitle').textContent = 'Edit Pengeluaran / Gaji';
       document.getElementById('expenseModalHint').textContent = 'Perubahan langsung memengaruhi total pengeluaran dan laba bersih.';
       document.getElementById('expenseModalOverlay').classList.add('show');
@@ -3803,6 +3851,32 @@
 
     // ── modal catat pengeluaran / gaji ──
     const expenseModalOverlay = document.getElementById('expenseModalOverlay');
+    let expensePeriodeManual = false;
+    function fillPeriodeOptions(selected) {
+      const sel = document.getElementById('expensePeriode'), now = new Date(), vals = [];
+      for (let k = 1; k >= -14; k--) { const d = new Date(now.getFullYear(), now.getMonth() + k, 1); vals.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); }
+      if (periodeValid(selected) && !vals.includes(selected)) { vals.push(selected); vals.sort().reverse(); }
+      sel.innerHTML = vals.map(v => '<option value="' + v + '">' + periodeLabel(v) + '</option>').join('');
+      if (selected) sel.value = selected;
+    }
+    function updatePeriodeHint(lama) {
+      const type = document.getElementById('expenseType').value, di = document.getElementById('expenseDate').value, hint = document.getElementById('expensePeriodeHint');
+      const auto = periodeOtomatis(type, di);
+      if (lama) hint.innerHTML = 'Catatan lama: dibebankan ke bulan tanggalnya, tidak digeser. Ubah kalau perlu.';
+      else if (expensePeriodeManual) hint.innerHTML = 'Diatur manual. <button type="button" class="link-btn" id="expensePeriodeReset">Kembali ke otomatis</button>';
+      else hint.textContent = type === 'lainnya' ? 'Otomatis: bulan yang sama dengan tanggal bayar.' : 'Otomatis: dibayar dari dana bulan lalu, jadi dibebankan ke ' + periodeLabel(auto) + '.';
+    }
+    function syncPeriode(force) {
+      const type = document.getElementById('expenseType').value, di = document.getElementById('expenseDate').value;
+      if (!di) return;
+      if (!expensePeriodeManual || force) { expensePeriodeManual = false; fillPeriodeOptions(periodeOtomatis(type, di)); }
+      updatePeriodeHint(false);
+    }
+    document.getElementById('expenseType').addEventListener('change', () => syncPeriode(false));
+    document.getElementById('expenseDate').addEventListener('change', () => syncPeriode(false));
+    document.getElementById('expensePeriode').addEventListener('change', () => { expensePeriodeManual = true; updatePeriodeHint(false); });
+    document.getElementById('expensePeriodeHint').addEventListener('click', (ev) => { if (ev.target.id === 'expensePeriodeReset') syncPeriode(true); });
+
     function resetExpenseModalMode() {
       editingExpenseId = null;
       document.getElementById('expenseModalTitle').textContent = 'Catat Pengeluaran / Gaji';
@@ -3812,6 +3886,7 @@
       resetExpenseModalMode();
       document.getElementById('expenseForm').reset();
       { const t = new Date(); document.getElementById('expenseDate').value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); } // tanggal lokal (bukan UTC)
+      expensePeriodeManual = false; syncPeriode(true);
       expenseModalOverlay.classList.add('show');
     });
     document.getElementById('cancelExpense').addEventListener('click', () => { expenseModalOverlay.classList.remove('show'); resetExpenseModalMode(); });
@@ -3823,16 +3898,18 @@
       const amount = Number(document.getElementById('expenseAmount').value.replace(/\./g, ''));
       const dateVal = document.getElementById('expenseDate').value;
       if (!title || !amount || !dateVal) return;
+      let periode = document.getElementById('expensePeriode').value;
+      if (!periodeValid(periode)) periode = periodeOtomatis(type, dateVal);
       if (editingExpenseId) {
         const id = editingExpenseId;
         const submitBtn = e.target.querySelector('button[type="submit"]');
         if (submitBtn) submitBtn.disabled = true;
         try {
           const date = Timestamp.fromDate(new Date(dateVal + 'T00:00:00'));
-          await updateDoc(doc(db, 'expenses', id), { type, title, amount, date });
+          await updateDoc(doc(db, 'expenses', id), { type, title, amount, date, periode });
           [allExpenses, expensesOlderCache || []].forEach(arr => {
             const row = arr.find(x => x.id === id);
-            if (row) Object.assign(row, { type, title, amount, date });
+            if (row) Object.assign(row, { type, title, amount, date, periode });
           });
           allExpenses.sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
           showToast('Catatan berhasil diperbarui.');
@@ -3846,7 +3923,7 @@
       }
       try {
         await addDoc(collection(db, 'expenses'), {
-          type, title, amount,
+          type, title, amount, periode,
           date: Timestamp.fromDate(new Date(dateVal + 'T00:00:00')),
           createdAt: Timestamp.now()
         });
