@@ -1137,6 +1137,7 @@
             <button class="btn ghost" id="filterReset">Reset</button>
           </div>
           <p style="font-size:.72rem; color:var(--muted); margin:-8px 0 14px;">Tanpa filter, tabel nampilin 1000 sesi live terbaru. Buat cari riwayat yang lebih lama, pakai filter tanggal di atas — otomatis dicariin langsung ke database.</p>
+          <p class="archive-info" id="archiveInfo" style="font-size:.72rem; color:var(--muted); margin:-6px 0 12px; line-height:1.5;"></p>
           <div class="table-scroll riwayat-table-wrap">
             <table>
               <thead>
@@ -1522,8 +1523,8 @@
     import { initializeAppCheck, ReCaptchaV3Provider } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app-check.js";
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
     import {
-      getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where,
-      onSnapshot, orderBy, Timestamp, arrayUnion, writeBatch, getDocs, limit
+      getFirestore, doc, getDoc as _getDoc, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where,
+      onSnapshot as _onSnapshot, orderBy, Timestamp, arrayUnion, writeBatch, getDocs as _getDocs, limit
     } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
 
     const firebaseConfig = {
@@ -1543,6 +1544,95 @@
     const auth = getAuth(app);
     const db = getFirestore(app);
     const ACCOUNTS_COLLECTION = 'liveAccounts';
+
+    // ───────── Penghitung read (debug) ─────────
+    // Menghitung dokumen yang dibaca per bagian kode, supaya pemakaian kuota bisa dibuktikan, bukan ditebak.
+    // Tampil sebagai lencana kecil di kiri bawah HANYA kalau halaman dibuka dengan ?debug=reads (matikan: ?debug=off).
+    // Selalu tersedia di konsol: readStats().  Hitungan "hari ini" hanya untuk perangkat/browser ini.
+    function rcDayKey() { const d = new Date(); return 'icabeee-reads-owner-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    const RC = { total: 0, by: {}, day: { total: 0, by: {} }, key: rcDayKey() };
+    try { RC.day = JSON.parse(localStorage.getItem(RC.key) || '') || RC.day; } catch (e) {}
+    try { if (/[?&]debug=reads/.test(location.search)) localStorage.setItem('icabeee-rc-debug', '1'); if (/[?&]debug=off/.test(location.search)) localStorage.removeItem('icabeee-rc-debug'); } catch (e) {}
+    let rcTimer = null;
+    function rcAdd(label, n) {
+      if (!n) return;
+      label = label || 'lainnya';
+      const k = rcDayKey(); if (k !== RC.key) { RC.key = k; RC.day = { total: 0, by: {} }; }
+      RC.total += n; RC.by[label] = (RC.by[label] || 0) + n;
+      RC.day.total += n; RC.day.by[label] = (RC.day.by[label] || 0) + n;
+      if (!rcTimer) rcTimer = setTimeout(() => { rcTimer = null; try { localStorage.setItem(RC.key, JSON.stringify(RC.day)); } catch (e) {} rcRender(); }, 1200);
+    }
+    function rcRender() {
+      let on = false; try { on = localStorage.getItem('icabeee-rc-debug') === '1'; } catch (e) {}
+      if (!on || !document.body) return;
+      let b = document.getElementById('rcBadge');
+      if (!b) {
+        b = document.createElement('div'); b.id = 'rcBadge';
+        b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:9998;background:#111;color:#fff;font:600 11px/1.4 sans-serif;padding:7px 10px;border-radius:10px;cursor:pointer;max-width:260px;opacity:.92;';
+        b.addEventListener('click', () => { b.dataset.open = b.dataset.open === '1' ? '0' : '1'; rcRender(); });
+        document.body.appendChild(b);
+      }
+      const rows = (o) => Object.keys(o).sort((x, y) => o[y] - o[x]).map(k => k + ': ' + o[k].toLocaleString('id-ID')).join('<br>');
+      b.innerHTML = 'Reads sesi ini ' + RC.total.toLocaleString('id-ID') + ' · hari ini (perangkat ini) ' + RC.day.total.toLocaleString('id-ID')
+        + (b.dataset.open === '1' ? '<hr style="border:0;border-top:1px solid #555;margin:6px 0"><b>Sesi ini</b><br>' + rows(RC.by) + '<br><b style="display:block;margin-top:4px">Hari ini</b>' + rows(RC.day.by) : '');
+    }
+    window.readStats = () => { console.log('Sesi ini:', RC.total); console.table(RC.by); console.log('Hari ini (perangkat ini):', RC.day.total); console.table(RC.day.by); return RC; };
+    // pembungkus: nama sama dengan fungsi SDK, jadi pemanggilan lama tetap jalan; label (opsional) menandai asal read
+    function getDocs(q, label) { return _getDocs(q).then((snap) => { rcAdd(label || 'lainnya', Math.max(snap.size, 1)); return snap; }); }
+    function getDoc(ref, label) { return _getDoc(ref).then((snap) => { rcAdd(label || 'getDoc', 1); return snap; }); }
+    function onSnapshot(q, onNext, onErr, label) {
+      let first = true;
+      return _onSnapshot(q, (snap) => {
+        if (!snap.metadata.fromCache) {
+          const n = first ? Math.max(snap.size, 1) : snap.docChanges().filter(c => c.type !== 'removed').length;
+          rcAdd(label || 'listener', n);
+        }
+        first = false;
+        onNext(snap);
+      }, onErr);
+    }
+
+    // ───────── IndexedDB: penyimpanan lokal tanpa batas 5 MB (arsip sesi, foto bukti, pengeluaran lama) ─────────
+    let _idbP = null;
+    function idb() {
+      if (!_idbP) _idbP = new Promise((res, rej) => {
+        if (!window.indexedDB) { rej(new Error('IndexedDB tidak tersedia')); return; }
+        const r = indexedDB.open('icabeee-owner-cache', 1);
+        r.onupgradeneeded = () => { const d = r.result; ['sessions', 'proofs', 'expenses'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id' }); }); if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' }); };
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      }).catch((e) => { _idbP = null; throw e; });
+      return _idbP;
+    }
+    function reqP(r) { return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+    function txDone(tx) { return new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('transaksi dibatalkan')); }); }
+    async function idbGetAll(store) { const d = await idb(); return reqP(d.transaction(store).objectStore(store).getAll()); }
+    async function idbGet(store, key) { const d = await idb(); return reqP(d.transaction(store).objectStore(store).get(key)); }
+    async function idbPutMany(store, arr) { if (!arr.length) return; const d = await idb(); const tx = d.transaction(store, 'readwrite'); const os = tx.objectStore(store); arr.forEach(x => os.put(x)); return txDone(tx); }
+    async function idbReplaceAll(store, arr) { const d = await idb(); const tx = d.transaction(store, 'readwrite'); const os = tx.objectStore(store); os.clear(); arr.forEach(x => os.put(x)); return txDone(tx); }
+    async function idbDeleteMany(store, keys) { if (!keys.length) return; const d = await idb(); const tx = d.transaction(store, 'readwrite'); const os = tx.objectStore(store); keys.forEach(k => os.delete(k)); return txDone(tx); }
+    async function idbClear(store) { const d = await idb(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).clear(); return txDone(tx); }
+    // Timestamp Firestore ⇄ bentuk yang bisa disimpan (semua field dipertahankan, termasuk hasProof / proofBase64)
+    function tsWrap(ms) { return (ms === null || ms === undefined) ? null : { toDate: () => new Date(ms), toMillis: () => ms, seconds: Math.floor(ms / 1000), nanoseconds: 0 }; }
+    function packVal(v) {
+      if (v && typeof v === 'object') {
+        if (typeof v.toDate === 'function') return { __ts: v.toDate().getTime() };
+        if (Array.isArray(v)) return v.map(packVal);
+        const o = {}; Object.keys(v).forEach(k => { o[k] = packVal(v[k]); }); return o;
+      }
+      return v;
+    }
+    function unpackVal(v) {
+      if (v && typeof v === 'object') {
+        const ks = Object.keys(v);
+        if (ks.length === 1 && ks[0] === '__ts' && typeof v.__ts === 'number') return tsWrap(v.__ts);
+        if (Array.isArray(v)) return v.map(unpackVal);
+        const o = {}; ks.forEach(k => { o[k] = unpackVal(v[k]); }); return o;
+      }
+      return v;
+    }
+    const packSession = (s) => packVal(s);
+    const unpackSession = (s) => unpackVal(s);
+    function stableStr(v) { if (v && typeof v === 'object') { if (Array.isArray(v)) return '[' + v.map(stableStr).join(',') + ']'; return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}'; } return JSON.stringify(v); }
 
     // ── real-time clock ──
     function updateSidebarClock() {
@@ -1815,7 +1905,7 @@
         listenNotifications();   // bisa dibuat owner/HRD lain, jadi tetap tiap 15 menit
         if (Date.now() - lastSlowRefreshAt >= SLOW_REFRESH_MS - 60 * 1000) {
           lastSlowRefreshAt = Date.now();
-          if (currentUserRole !== 'hrd') listenExpenses();
+          if (currentUserRole !== 'hrd' && (Date.now() - lastExpensesFetchAt) >= EXPENSES_REFRESH_MS - 60 * 1000) listenExpenses();
           listenUsers();
           listenLiveAccounts();
         }
@@ -1836,7 +1926,7 @@
     async function listenUsers() {
       try {
         const q = query(collection(db, 'users'), where('role', '==', 'karyawan'), limit(200));
-        const snap = await getDocs(q);
+        const snap = await getDocs(q, 'karyawan');
         allUsers = {};
         snap.forEach((d) => { allUsers[d.id] = d.data(); });
         const activeCount = Object.values(allUsers).filter(u => u.active !== false).length;
@@ -1863,12 +1953,15 @@
       onSnapshot(q, (snap) => {
         allSessions = [];
         snap.forEach((d) => allSessions.push({ id: d.id, ...d.data() }));
+        // dokumen yang baru/berubah ikut menyegarkan arsip (0 read tambahan: datanya sudah diterima listener)
+        archiveUpsert(snap.docChanges().filter(c => c.type !== 'removed').map(c => ({ id: c.doc.id, ...c.doc.data() })));
+        archiveBump();
         render();
         autoCloseForgottenSessions();
       }, (err) => {
         showToast('Gagal memuat data sesi live: ' + err.message, true);
         console.error(err);
-      });
+      }, 'sesi-live-400');
     }
 
     // Auto-tutup sesi yang lupa disudahi setelah 24 jam nonstop. PENTING buat jujur:
@@ -1902,22 +1995,60 @@
 
     // Sama kayak listenUsers — pengeluaran gak butuh update real-time detik itu
     // juga, fetch sekali + refresh berkala aja.
-    const EXPENSE_FETCH_LIMIT = 300;
-    let expensesOlderCache = null; // riwayat penuh, diambil 1x per tab HANYA kalau data > limit
+    // Pengeluaran hanya ditulis owner dan tampilannya langsung diperbarui lokal setelah tambah/ubah/hapus, jadi
+    // dibaca ulang dari server hanya tiap 3 jam (cadangan kalau owner lain mengubah dari perangkat lain).
+    // Cukup 150 terbaru dibaca tiap muat; sisanya (kalau lebih banyak) diambil sekali dan disimpan di IndexedDB 7 hari.
+    const EXPENSE_FETCH_LIMIT = 150;
+    const EXPENSES_REFRESH_MS = 3 * 60 * 60 * 1000;
+    let lastExpensesFetchAt = 0;
+    let expensesOlderCache = null, expensesOldFetchedAt = 0, expensesPersistTimer = null;
+    async function expensesOldLoad() {
+      try {
+        const meta = await idbGet('meta', 'expensesOld');
+        if (!meta || !meta.fetchedAt || (Date.now() - meta.fetchedAt) > ARCHIVE_MAX_AGE_MS) return null;
+        const rows = await idbGetAll('expenses');
+        if (!rows.length && meta.count > 0) return null;
+        expensesOldFetchedAt = meta.fetchedAt;
+        return rows.map(unpackVal);
+      } catch (e) { return null; }
+    }
+    async function expensesOldSave() {
+      try {
+        await idbReplaceAll('expenses', (expensesOlderCache || []).map(packVal));
+        await idbPutMany('meta', [{ key: 'expensesOld', fetchedAt: expensesOldFetchedAt || Date.now(), count: (expensesOlderCache || []).length }]);
+      } catch (e) { console.warn('Cache pengeluaran lama gagal disimpan:', e); }
+    }
+    function expensesOldPersistSoon() { if (!expensesOlderCache) return; clearTimeout(expensesPersistTimer); expensesPersistTimer = setTimeout(expensesOldSave, 2000); }
+    function expensePatchLocal(op, e) {
+      const byDate = (a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0);
+      if (op === 'add') {
+        allExpenses = [e].concat(allExpenses.filter(x => x.id !== e.id)).sort(byDate);
+        if (expensesOlderCache) expensesOlderCache = [e].concat(expensesOlderCache.filter(x => x.id !== e.id)).sort(byDate);
+      } else {
+        allExpenses = allExpenses.filter(x => x.id !== e.id);
+        if (expensesOlderCache) expensesOlderCache = expensesOlderCache.filter(x => x.id !== e.id);
+      }
+      expensesOldPersistSoon();
+    }
     async function listenExpenses() {
       try {
         const col = collection(db, 'expenses');
-        const snap = await getDocs(query(col, orderBy('date', 'desc'), limit(EXPENSE_FETCH_LIMIT)));
+        const snap = await getDocs(query(col, orderBy('date', 'desc'), limit(EXPENSE_FETCH_LIMIT)), 'pengeluaran-terbaru');
         const recent = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         if (snap.size < EXPENSE_FETCH_LIMIT) {
           allExpenses = recent; // semua data udah ke-load
         } else {
           // Kena limit: pengeluaran lama bisa kepotong, bikin Total Pengeluaran &
-          // Laba Bersih salah di rentang lama. Ambil riwayat penuh sekali per tab,
-          // lalu tiap refresh cukup gabung dengan 300 terbaru (hapus/tambah tetap kebaca).
+          // Laba Bersih salah di rentang lama. Riwayat penuh diambil sekali (lalu disimpan di
+          // IndexedDB 7 hari), tiap muat cukup digabung dengan yang terbaru.
           if (!expensesOlderCache) {
-            const all = await getDocs(query(col, orderBy('date', 'desc')));
-            expensesOlderCache = all.docs.map((d) => ({ id: d.id, ...d.data() }));
+            expensesOlderCache = await expensesOldLoad();
+            if (!expensesOlderCache) {
+              const all = await getDocs(query(col, orderBy('date', 'desc')), 'pengeluaran-semua');
+              expensesOlderCache = all.docs.map((d) => ({ id: d.id, ...d.data() }));
+              expensesOldFetchedAt = Date.now();
+              expensesOldSave();
+            }
           }
           const cutoff = recent[recent.length - 1].date?.toMillis?.() ?? 0;
           const map = new Map();
@@ -1925,6 +2056,7 @@
           recent.forEach(e => map.set(e.id, e));
           allExpenses = Array.from(map.values()).sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
         }
+        lastExpensesFetchAt = Date.now();
         expensesLoaded = true; // dipakai kartu Performa (laba bersih); gak ada baca Firestore baru
         render();
       } catch (err) {
@@ -1944,10 +2076,16 @@
     // makanya HRD di-skip biar gak kena permission-denied percuma.
     async function cleanupOldNotifications() {
       if (currentUserRole !== 'owner') return;
+      // Dibatasi 1x per 6 jam per perangkat: tiap pemanggilan query minimal 1 read walau tidak ada yang dihapus.
+      try {
+        const last = +localStorage.getItem('icabeee-notif-cleanup-at') || 0;
+        if (Date.now() - last < 6 * 60 * 60 * 1000) return;
+        localStorage.setItem('icabeee-notif-cleanup-at', String(Date.now()));
+      } catch (e) {}
       try {
         const cutoff = Timestamp.fromDate(new Date(Date.now() - 3 * 24 * 60 * 60 * 1000));
         const q = query(collection(db, 'notifications'), where('createdAt', '<', cutoff));
-        const snap = await getDocs(q);
+        const snap = await getDocs(q, 'bersihkan-notif');
         if (snap.empty) return;
         const ids = snap.docs.map(d => d.id);
         for (let i = 0; i < ids.length; i += 250) {
@@ -1955,18 +2093,35 @@
           ids.slice(i, i + 250).forEach(id => batch.delete(doc(db, 'notifications', id)));
           await batch.commit();
         }
+        const gone = new Set(ids);
+        allNotifications = allNotifications.filter(n => !gone.has(n.id));   // yang sudah dihapus ikut hilang dari tampilan
       } catch (err) { console.error('Gagal auto-cleanup notifications:', err); }
     }
 
+    // Polling INKREMENTAL: muat pertama membaca sampai 150 log terbaru; polling berikutnya hanya membaca yang
+    // dibuat sejak log terakhir yang sudah dimuat (biasanya 1 read), bukan 150 dokumen tiap 15 menit.
+    let notifLastMs = 0;
     async function listenNotifications() {
       try {
         await cleanupOldNotifications();
-        const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(150));
-        const snap = await getDocs(q);
-        allNotifications = [];
-        snap.forEach((d) => allNotifications.push({ id: d.id, ...d.data() }));
+        const col = collection(db, 'notifications');
+        const first = notifLastMs === 0;
+        const q = first
+          ? query(col, orderBy('createdAt', 'desc'), limit(150))
+          : query(col, where('createdAt', '>=', Timestamp.fromMillis(notifLastMs)), orderBy('createdAt', 'desc'), limit(150));
+        const snap = await getDocs(q, first ? 'notif-awal' : 'notif-baru');
+        const fresh = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const ms = (n) => (n.createdAt && n.createdAt.toMillis ? n.createdAt.toMillis() : 0);
+        if (first) allNotifications = fresh;
+        else {
+          const map = new Map(allNotifications.map(n => [n.id, n]));
+          fresh.forEach((n) => { const old = map.get(n.id); map.set(n.id, old ? { ...n, readBy: Array.from(new Set((old.readBy || []).concat(n.readBy || []))) } : n); });
+          allNotifications = Array.from(map.values()).sort((a, b) => ms(b) - ms(a)).slice(0, 150);
+        }
+        notifLastMs = Math.max(notifLastMs, ...allNotifications.map(ms), 1);
         renderNotifications();
         renderRiwayatEditTable();
+        syncArchiveWithLogs(fresh);   // edit sesi lama dari perangkat lain ikut menyegarkan arsip (1 read per sesi)
       } catch (err) { console.error(err); }
     }
 
@@ -1974,7 +2129,7 @@
     async function listenLiveAccounts() {
       try {
         const q = query(collection(db, ACCOUNTS_COLLECTION), orderBy('name', 'asc'), limit(150));
-        const snap = await getDocs(q);
+        const snap = await getDocs(q, 'akun-live');
         allAccounts = [];
         snap.forEach(d => allAccounts.push({ id: d.id, ...d.data() }));
         renderAccountTable();
@@ -2150,9 +2305,10 @@
     async function markAllNotificationsRead() {
       const unread = allNotifications.filter(n => !(n.readBy || []).includes(currentOwnerUid));
       for (const n of unread) {
-        try { await updateDoc(doc(db, 'notifications', n.id), { readBy: arrayUnion(currentOwnerUid) }); }
+        try { await updateDoc(doc(db, 'notifications', n.id), { readBy: arrayUnion(currentOwnerUid) }); n.readBy = (n.readBy || []).concat(currentOwnerUid); }
         catch (err) { console.error(err); }
       }
+      if (unread.length) renderNotifications();
     }
 
     let riwayatEditPageSize = 25;
@@ -2226,6 +2382,7 @@
       safeRender('renderAccountTable', renderAccountTable);
       safeRender('renderAccountHistoryTable', renderAccountHistoryTable);
       safeRender('renderFilterEmployeeOptions', renderFilterEmployeeOptions);
+      safeRender('updateArchiveInfo', updateArchiveInfo);
     }
     window.render = render;
 
@@ -2309,8 +2466,20 @@
     }
     window.forceEndSession = forceEndSession;
 
+    const PROOF_CACHE_MAX = 40;
+    async function proofCacheGet(id) { try { const r = await idbGet('proofs', id); return (r && r.photo) ? r.photo : null; } catch (e) { return null; } }
+    async function proofCachePut(id, photo) {
+      try {
+        const meta = (await idbGet('meta', 'proofsIndex')) || { key: 'proofsIndex', ids: [] };
+        meta.ids = [id].concat(meta.ids.filter(x => x !== id));
+        const drop = meta.ids.splice(PROOF_CACHE_MAX);
+        await idbPutMany('proofs', [{ id, photo }]);
+        if (drop.length) await idbDeleteMany('proofs', drop);
+        await idbPutMany('meta', [meta]);
+      } catch (e) { /* cache foto gagal: tidak fatal, foto tetap tampil */ }
+    }
     async function viewProof(sessionId) {
-      const session = allSessions.find(s => s.id === sessionId);
+      const session = findSessionById(sessionId);
       if (!session || !(session.hasProof || session.proofBase64)) return;
       const lightboxImg = document.getElementById('proofLightboxImg');
       lightboxImg.src = '';
@@ -2329,9 +2498,17 @@
       try {
         // Foto baru diambil DI SINI, pas beneran mau diliat — bukan sebelumnya
         // pas nampilin tabel. Ini yang bikin loading tabel Riwayat jadi ringan.
-        const snap = await getDoc(doc(db, 'sessionProofs', sessionId));
+        // Foto yang pernah dibuka disimpan di IndexedDB (40 terakhir), jadi membukanya lagi 0 read.
+        const cachedPhoto = await proofCacheGet(sessionId);
+        if (cachedPhoto) {
+          lightboxImg.src = cachedPhoto;
+          document.getElementById('proofLightboxLoading').style.display = 'none';
+          return;
+        }
+        const snap = await getDoc(doc(db, 'sessionProofs', sessionId), 'bukti-foto');
         if (snap.exists()) {
           lightboxImg.src = snap.data().photo;
+          proofCachePut(sessionId, snap.data().photo);
         } else {
           showToast('Foto gak ditemukan (mungkin datanya lama, sebelum fitur ini ada).', true);
           document.getElementById('proofLightbox').classList.remove('show');
@@ -2702,7 +2879,7 @@
       try {
         // Hitung dulu berapa banyak sesi yang akan ikut terhapus, biar owner tau dampaknya sebelum konfirmasi
         const sessQ = query(collection(db, 'sessions'), where('uid', '==', uid));
-        const sessSnap = await getDocs(sessQ);
+        const sessSnap = await getDocs(sessQ, 'hapus-karyawan');
         const sessCount = sessSnap.size;
 
         const warning = sessCount > 0
@@ -2727,7 +2904,8 @@
           await batch.commit();
         }
         showToast(`Berhasil hapus total: profil + ${sessCount} riwayat sesi live "${name}".`);
-        invalidateFullSessionsArchive();
+        removeLocalSessions(sessSnap.docs.map(d => d.id));
+        render();
         listenUsers();
       } catch (err) { showToast('Gagal menghapus total: ' + err.message, true); }
     }
@@ -2737,13 +2915,13 @@
 
     // Query langsung ke Firestore buat rentang tanggal tertentu — dipakai kalau owner
     // butuh riwayat yang lebih lama dari 1000 sesi terbaru yang disinkronkan realtime.
-    async function fetchSessionsInRange(startDate, endDate) {
+    async function fetchSessionsInRange(startDate, endDate, label) {
       let q = collection(db, 'sessions');
       const clauses = [orderBy('startTime', 'desc')];
       if (startDate) clauses.push(where('startTime', '>=', Timestamp.fromDate(startDate)));
       if (endDate) clauses.push(where('startTime', '<=', Timestamp.fromDate(endDate)));
       q = query(q, ...clauses);
-      const snap = await getDocs(q);
+      const snap = await getDocs(q, label || 'riwayat-rentang');
       const results = [];
       snap.forEach(d => results.push({ id: d.id, ...d.data() }));
       return results;
@@ -2763,89 +2941,195 @@
     // dari cache localStorage yang "agak basi") DAN cache realtime (allSessions)
     // — realtime yang menang kalau ID-nya sama, biar sesi yang baru aja
     // selesai/diedit tetap langsung nongol walau archive belum di-refresh.
+    let _sbCache = { v: -1, a: null, f: null, out: null };
     function sessionsBase() {
       if (!fullSessionsArchive) return allSessions;
+      if (_sbCache.v === archiveVersion && _sbCache.a === allSessions && _sbCache.f === fullSessionsArchive) return _sbCache.out;   // hasil digabung disimpan selama data belum berubah
       const map = new Map();
       fullSessionsArchive.forEach(s => map.set(s.id, s));
       allSessions.forEach(s => map.set(s.id, s)); // realtime selalu menang, lebih baru
-      return Array.from(map.values());
+      const out = Array.from(map.values());
+      _sbCache = { v: archiveVersion, a: allSessions, f: fullSessionsArchive, out };
+      return out;
+    }
+    // urut terbaru → terlama (arsip + realtime digabung, jadi urutan Map tidak bisa diandalkan)
+    let _sdCache = { v: -1, a: null, f: null, out: null };
+    function sessionsSortedDesc() {
+      const base = sessionsBase();
+      if (_sdCache.v === archiveVersion && _sdCache.a === allSessions && _sdCache.f === fullSessionsArchive) return _sdCache.out;
+      const t = (x) => (x.startTime ? x.startTime.toDate().getTime() : 0);
+      const out = base.slice().sort((x, y) => t(y) - t(x));
+      _sdCache = { v: archiveVersion, a: allSessions, f: fullSessionsArchive, out };
+      return out;
     }
 
-    // ── cache riwayat lengkap di localStorage, biar HEMAT KUOTA ──
-    // fetchSessionsInRange(null, null) narik SELURUH koleksi sessions — kalau
-    // ini dipanggil tiap buka/refresh dashboard, kuota baca Firestore bisa
-    // boncos begitu datanya udah banyak. Jadi hasilnya disimpen di localStorage
-    // (0 biaya Firestore buat baca ulang) dan cuma dianggap "basi"/perlu
-    // di-refresh dari server kalau lebih dari 24 jam — data historis (sesi
-    // yang statusnya udah 'selesai') praktis gak berubah, jadi aman disimpen
-    // agak lama. Begitu ada perubahan data sesi dari owner sendiri (tambah
-    // manual/edit/hapus/purge karyawan), cache ini langsung dianggap basi lewat
-    // invalidateFullSessionsArchive() biar gak nampilin data usang.
-    const ARCHIVE_CACHE_KEY = 'icabeee-owner-full-sessions-cache-v1';
-    const ARCHIVE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 jam
+    // ── Arsip riwayat sesi: disimpan di IndexedDB, dijaga tetap segar tanpa membaca ulang seluruh koleksi ──
+    // Sebelumnya: tiap edit/hapus/input manual sesi membuang cache dan memaksa membaca SELURUH koleksi sessions lagi
+    // (ribuan read per koreksi), cache juga kedaluwarsa tiap 24 jam per perangkat dan tersimpan di localStorage (5 MB, gagal diam-diam).
+    // Sekarang:
+    //  • disimpan di IndexedDB (tanpa batas 5 MB; SEMUA field dipertahankan, termasuk hasProof / proofBase64);
+    //  • diperbarui dari listener realtime (dokumen yang berubah/baru, 0 read tambahan) dan dari patch lokal setelah
+    //    owner mengedit/menghapus/menambah sesi (0 read);
+    //  • edit sesi lama oleh perangkat lain ikut tersinkron lewat log Riwayat Edit (1 read per sesi);
+    //  • masa berlaku 7 hari + tombol "Segarkan arsip" manual; gagal ambil → jeda 5 menit sebelum mencoba lagi.
+    const ARCHIVE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+    const ARCHIVE_RETRY_MS = 5 * 60 * 1000;
+    const ARCHIVE_LEGACY_KEY = 'icabeee-owner-full-sessions-cache-v1';   // cache lama (localStorage), hanya dibaca sekali untuk migrasi
+    let fullArchiveFailedAt = 0, archiveSaveError = null, archiveVersion = 0, lastArchiveRefreshAt = 0;
+    const localPatchAt = new Map();   // id sesi → waktu (ms) terakhir kita patch sendiri (supaya log Riwayat Edit kita sendiri tidak diambil ulang)
+    const rangeCache = new Map();     // hasil query filter Riwayat per rentang → { at, rows } (dipakai kalau arsip belum ada)
+    function archiveErr(e) { archiveSaveError = (e && e.message) || String(e); console.warn('Arsip sesi gagal disimpan ke IndexedDB (aplikasi tetap jalan dari memori):', e); }
+    function archiveBump() { archiveVersion++; }
 
-    function serializeSessionsForCache(sessions) {
-      return sessions.map(s => ({ ...s, startTime: s.startTime ? s.startTime.toDate().getTime() : null, endTime: s.endTime ? s.endTime.toDate().getTime() : null }));
-    }
-    function tsWrap(ms) { return (ms === null || ms === undefined) ? null : { toDate: () => new Date(ms) }; }
-    function deserializeSessionsFromCache(raw) {
-      return raw.map(s => ({ ...s, startTime: tsWrap(s.startTime), endTime: tsWrap(s.endTime) }));
-    }
-    function loadArchiveFromLocalStorage() {
+    async function archiveLoadFromIDB() {
       try {
-        const raw = localStorage.getItem(ARCHIVE_CACHE_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed.fetchedAt || (Date.now() - parsed.fetchedAt) > ARCHIVE_MAX_AGE_MS) return null;
-        return { sessions: deserializeSessionsFromCache(parsed.sessions), fetchedAt: parsed.fetchedAt };
+        const meta = await idbGet('meta', 'archive');
+        if (!meta || !meta.fetchedAt || (Date.now() - meta.fetchedAt) > ARCHIVE_MAX_AGE_MS) return null;
+        const rows = await idbGetAll('sessions');
+        if (!rows.length && meta.count > 0) return null;
+        return { sessions: rows.map(unpackSession), fetchedAt: meta.fetchedAt };
       } catch (e) { return null; }
     }
-    function saveArchiveToLocalStorage(sessions) {
-      try { localStorage.setItem(ARCHIVE_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), sessions: serializeSessionsForCache(sessions) })); }
-      catch (e) { /* localStorage penuh/gak kebuka — gapapa, skip cache aja, gak fatal */ }
+    function archiveLegacyFromLocalStorage() {
+      try {
+        const raw = localStorage.getItem(ARCHIVE_LEGACY_KEY); if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed.fetchedAt || (Date.now() - parsed.fetchedAt) > 24 * 60 * 60 * 1000) return null;
+        return { sessions: parsed.sessions.map(x => ({ ...x, startTime: tsWrap(x.startTime), endTime: tsWrap(x.endTime) })), fetchedAt: parsed.fetchedAt };
+      } catch (e) { return null; }
     }
-    // Panggil ini tiap kali owner sendiri nambah/edit/hapus sesi (manual entry,
-    // koreksi penghasilan, hapus sesi, purge karyawan) — biar cache gak nampilin
-    // data usang sampai 24 jam ke depan. Cache dibuang, lain kali sessionsBase()
-    // dibutuhkan bakal ambil sekali lagi dari server (baru setelah itu balik hemat).
-    function invalidateFullSessionsArchive() {
-      fullSessionsArchive = null;
-      try { localStorage.removeItem(ARCHIVE_CACHE_KEY); } catch (e) {}
+    async function archiveSaveAll(sessions, fetchedAt) {
+      try {
+        await idbReplaceAll('sessions', sessions.map(packSession));
+        await idbPutMany('meta', [{ key: 'archive', fetchedAt, count: sessions.length }]);
+        archiveSaveError = null;
+      } catch (e) { archiveErr(e); }
     }
-
-    // Dipanggil tiap kali render() jalan (termasuk otomatis tiap ada update
-    // realtime). Kalau cache realtime ketauan kepotong (allSessions udah nyentuh
-    // limit 400): 1) coba pakai cache localStorage dulu (gratis, 0 baca
-    // Firestore), 2) kalau gak ada/udah basi, baru sekali itu ambil dari server
-    // dan simpen lagi ke localStorage. fullSessionsArchive yang udah kepegang di
-    // memori juga gak di-fetch ulang selama tab ini masih kebuka.
-    async function ensureFullSessionsArchive() {
-      const oldestSynced = oldestSyncedSessionDate();
-      if (!oldestSynced) return; // belum kepotong, allSessions udah lengkap
-      if (fullSessionsArchive || fullArchiveLoading) return; // udah ada di memori / lagi diambil, gak usah ulang
-
-      const cached = loadArchiveFromLocalStorage();
-      if (cached) {
-        fullSessionsArchive = cached.sessions;
-        fullArchiveFetchedAt = cached.fetchedAt;
-        render();
-        return;
+    // tambah/ubah sesi di arsip (hanya yang benar-benar berubah yang ditulis)
+    // alwaysPersist: dipakai patch lokal (edit sesi lama) supaya cache IndexedDB tetap benar walau arsip belum ada di memori.
+    // Pembaruan dari listener tidak ditulis kalau arsip belum dimuat (nanti disinkronkan lagi saat arsip dimuat).
+    function archiveUpsert(list, alwaysPersist) {
+      if (!list.length) return;
+      if (!fullSessionsArchive) { if (alwaysPersist) idbPutMany('sessions', list.map(packSession)).catch(archiveErr); return; }
+      const idx = new Map(); fullSessionsArchive.forEach((x, i) => idx.set(x.id, i));
+      const changed = [];
+      list.forEach((d) => {
+        const i = idx.get(d.id);
+        if (i === undefined) { fullSessionsArchive.push(d); idx.set(d.id, fullSessionsArchive.length - 1); changed.push(d); }
+        else if (stableStr(packSession(fullSessionsArchive[i])) !== stableStr(packSession(d))) { fullSessionsArchive[i] = d; changed.push(d); }
+      });
+      if (changed.length) { archiveBump(); idbPutMany('sessions', changed.map(packSession)).catch(archiveErr); }
+    }
+    function archiveRemove(ids) {
+      if (!ids.length) return;
+      if (fullSessionsArchive) { const set = new Set(ids); fullSessionsArchive = fullSessionsArchive.filter(x => !set.has(x.id)); archiveBump(); }
+      idbDeleteMany('sessions', ids).catch(archiveErr);
+      idbDeleteMany('proofs', ids).catch(() => {});
+    }
+    // dipanggil setelah owner mengedit/menambah sesi: arsip, hasil filter, dan cache rentang ikut diperbarui (0 read)
+    function patchLocalSession(id, obj) {
+      const full = { ...obj, id };
+      localPatchAt.set(id, Date.now());
+      archiveUpsert([full], true);
+      if (archivedRangeSessions) { const i = archivedRangeSessions.findIndex(x => x.id === id); if (i >= 0) archivedRangeSessions[i] = full; }
+      rangeCache.forEach((v) => { const i = v.rows.findIndex(x => x.id === id); if (i >= 0) v.rows[i] = full; });
+      archiveBump();
+    }
+    function removeLocalSessions(ids) {
+      if (!ids.length) return;
+      const set = new Set(ids);
+      archiveRemove(ids);
+      if (archivedRangeSessions) archivedRangeSessions = archivedRangeSessions.filter(x => !set.has(x.id));
+      rangeCache.forEach((v) => { v.rows = v.rows.filter(x => !set.has(x.id)); });
+      ids.forEach(id => localPatchAt.delete(id));
+      archiveBump();
+    }
+    // cadangan kalau sesi yang diedit tidak ditemukan di memori: ambil 1 dokumen
+    async function patchSessionFromServer(id) {
+      try { const snap = await getDoc(doc(db, 'sessions', id), 'patch-sesi'); if (snap.exists()) patchLocalSession(id, snap.data()); } catch (e) { console.warn('Gagal menyegarkan 1 sesi:', e); }
+    }
+    // cari sesi di mana pun ia berada: jendela realtime, hasil filter, atau arsip penuh
+    function findSessionById(id) {
+      return allSessions.find(x => x.id === id) || (archivedRangeSessions || []).find(x => x.id === id) || (fullSessionsArchive || []).find(x => x.id === id) || null;
+    }
+    // Sinkron edit sesi LAMA dari perangkat lain lewat log Riwayat Edit (sesi di jendela realtime sudah otomatis segar)
+    async function syncArchiveWithLogs(logs) {
+      if (!fullSessionsArchive) return;
+      const inWindow = new Set(allSessions.map(x => x.id));
+      const seen = new Set();
+      for (const n of logs) {
+        if (n.type !== 'edit_koreksi' || !n.sessionId || seen.has(n.sessionId)) continue;
+        seen.add(n.sessionId);
+        if (inWindow.has(n.sessionId)) continue;
+        const logMs = n.createdAt && n.createdAt.toDate ? n.createdAt.toDate().getTime() : 0;
+        if (!logMs || logMs <= fullArchiveFetchedAt) continue;                  // sudah tercakup saat arsip diambil
+        if (logMs <= (localPatchAt.get(n.sessionId) || 0) + 5000) continue;      // ini hasil edit kita sendiri, sudah dipatch
+        if (!fullSessionsArchive.some(x => x.id === n.sessionId)) continue;
+        await patchSessionFromServer(n.sessionId);
+        localPatchAt.set(n.sessionId, Date.now());
       }
+    }
+    // dipakai tombol "Segarkan arsip" (membuang cache dulu)
+    function invalidateFullSessionsArchive() {
+      fullSessionsArchive = null; archiveBump();
+      idbClear('sessions').catch(archiveErr); idbDeleteMany('meta', ['archive']).catch(archiveErr);
+      try { localStorage.removeItem(ARCHIVE_LEGACY_KEY); } catch (e) {}
+    }
 
+    // Dipanggil tiap render() (termasuk tiap update realtime). Urutan: memori → IndexedDB (gratis) → server (sekali).
+    async function ensureFullSessionsArchive(opts) {
+      const force = !!(opts && opts.force);
+      if (!oldestSyncedSessionDate() && !force) return;                       // belum kepotong limit, allSessions sudah lengkap
+      if ((fullSessionsArchive && !force) || fullArchiveLoading) return;
+      if (!force && (Date.now() - fullArchiveFailedAt) < ARCHIVE_RETRY_MS) return;   // gagal barusan: jangan dicoba terus-menerus
       fullArchiveLoading = true;
       try {
-        const fetched = await fetchSessionsInRange(null, null);
-        fullSessionsArchive = fetched;
-        fullArchiveFetchedAt = Date.now();
-        saveArchiveToLocalStorage(fetched);
+        if (!force) {
+          let cached = await archiveLoadFromIDB(), migrated = false;
+          if (!cached) { cached = archiveLegacyFromLocalStorage(); migrated = !!cached; }
+          if (cached) {
+            fullSessionsArchive = cached.sessions; fullArchiveFetchedAt = cached.fetchedAt; archiveBump();
+            archiveUpsert(allSessions);                                         // masukkan versi terbaru dari jendela realtime
+            syncArchiveWithLogs(allNotifications);                              // edit sesi lama dari perangkat lain sejak arsip diambil
+            if (migrated) { await archiveSaveAll(fullSessionsArchive, cached.fetchedAt); try { localStorage.removeItem(ARCHIVE_LEGACY_KEY); } catch (e) {} }
+            render();
+            return;
+          }
+        }
+        const fetched = await fetchSessionsInRange(null, null, force ? 'arsip-sesi-segarkan' : 'arsip-sesi-penuh');
+        fullSessionsArchive = fetched; fullArchiveFetchedAt = Date.now(); archiveBump();
+        fullArchiveFailedAt = 0;
+        await archiveSaveAll(fetched, fullArchiveFetchedAt);
         render(); // data lengkap kepakai, render ulang semua yang butuh riwayat penuh
       } catch (err) {
+        fullArchiveFailedAt = Date.now();
         console.error('Gagal ambil riwayat sesi lengkap:', err);
         showToast('Sebagian data riwayat lama gagal dimuat, beberapa angka bisa kurang akurat: ' + err.message, true);
       } finally {
         fullArchiveLoading = false;
+        updateArchiveInfo();
       }
     }
+    function refreshArchiveNow() {
+      if (fullArchiveLoading) return;
+      if (Date.now() - lastArchiveRefreshAt < 10 * 60 * 1000) { showToast('Arsip baru saja disegarkan. Tunggu beberapa menit lagi.', true); return; }
+      const n = fullSessionsArchive ? fullSessionsArchive.length.toLocaleString('id-ID') : 'ribuan';
+      if (!confirm('Ini membaca ulang SELURUH riwayat sesi dari server (± ' + n + ' dokumen) dan memakai kuota baca harian. Lanjutkan?')) return;
+      lastArchiveRefreshAt = Date.now();
+      ensureFullSessionsArchive({ force: true });
+      updateArchiveInfo();
+    }
+    function updateArchiveInfo() {
+      const el = document.getElementById('archiveInfo'); if (!el) return;
+      if (!fullSessionsArchive && !fullArchiveLoading && !fullArchiveFailedAt) { el.textContent = ''; return; }
+      if (fullArchiveLoading) { el.textContent = 'Memuat arsip riwayat…'; return; }
+      if (!fullSessionsArchive) { el.innerHTML = 'Arsip riwayat gagal dimuat. <button type="button" class="link-btn" id="archiveRefreshBtn">Coba lagi</button>'; return; }
+      const mnt = Math.max(0, Math.round((Date.now() - fullArchiveFetchedAt) / 60000));
+      const ago = mnt < 1 ? 'baru saja' : (mnt < 60 ? mnt + ' menit lalu' : (mnt < 1440 ? Math.round(mnt / 60) + ' jam lalu' : Math.round(mnt / 1440) + ' hari lalu'));
+      el.innerHTML = 'Arsip riwayat (' + fullSessionsArchive.length.toLocaleString('id-ID') + ' sesi) terakhir diambil penuh ' + ago + '; perubahan terbaru masuk otomatis. <button type="button" class="link-btn" id="archiveRefreshBtn">Segarkan arsip</button>'
+        + (archiveSaveError ? ' <span style="color:var(--neg)">Cache lokal gagal tersimpan.</span>' : '');
+    }
+    document.addEventListener('click', (ev) => { if (ev.target && ev.target.id === 'archiveRefreshBtn') refreshArchiveNow(); });
 
     function renderFilterEmployeeOptions() {
       const sel = document.getElementById('filterEmployee');
@@ -2860,7 +3144,7 @@
 
     function renderSessionsTable() {
       const tbody = document.getElementById('sessionsTableBody');
-      let filtered = archivedRangeSessions || allSessions;
+      let filtered = archivedRangeSessions || (fullSessionsArchive ? sessionsSortedDesc() : allSessions);
       if (filterEmployeeUid) filtered = filtered.filter(s => s.uid === filterEmployeeUid);
       if (filterStartDate) filtered = filtered.filter(s => s.startTime && s.startTime.toDate() >= filterStartDate);
       if (filterEndDate) filtered = filtered.filter(s => s.startTime && s.startTime.toDate() <= filterEndDate);
@@ -3447,7 +3731,8 @@
       try {
         await deleteDoc(doc(db, 'expenses', id));
         showToast('Catatan berhasil dihapus.');
-        listenExpenses();
+        expensePatchLocal('del', { id });
+        render();
       } catch (err) { showToast('Gagal menghapus: ' + err.message, true); }
     };
 
@@ -3548,13 +3833,22 @@
       riwayatPageSize = 25;
 
       const oldestSynced = oldestSyncedSessionDate();
-      const needsArchiveFetch = oldestSynced && filterStartDate && filterStartDate < oldestSynced;
+      // Kalau arsip penuh sudah ada di memori, saring langsung dari situ (0 read). Query rentang hanya dipakai
+      // kalau arsip belum ada, dan hasilnya disimpan 10 menit supaya klik "Terapkan" berulang tidak membaca ulang.
+      const needsArchiveFetch = !fullSessionsArchive && oldestSynced && filterStartDate && filterStartDate < oldestSynced;
 
       if (needsArchiveFetch) {
         const btn = document.getElementById('filterApply');
         btn.disabled = true; const original = btn.textContent; btn.textContent = 'Mencari…';
         try {
-          archivedRangeSessions = await fetchSessionsInRange(filterStartDate, filterEndDate);
+          const rk = (filterStartDate ? filterStartDate.getTime() : '') + '|' + (filterEndDate ? filterEndDate.getTime() : '');
+          const hit = rangeCache.get(rk);
+          if (hit && (Date.now() - hit.at) < 10 * 60 * 1000) archivedRangeSessions = hit.rows;
+          else {
+            archivedRangeSessions = await fetchSessionsInRange(filterStartDate, filterEndDate, 'filter-riwayat');
+            rangeCache.set(rk, { at: Date.now(), rows: archivedRangeSessions });
+            if (rangeCache.size > 8) rangeCache.delete(rangeCache.keys().next().value);
+          }
         } catch (err) {
           showToast('Gagal mengambil riwayat lama: ' + err.message, true);
           archivedRangeSessions = null;
@@ -3595,7 +3889,7 @@
     // ── Export Excel (.xlsx) ──
     document.getElementById('exportCsvBtn').addEventListener('click', async () => {
       const btn = document.getElementById('exportCsvBtn');
-      let filtered = archivedRangeSessions || allSessions;
+      let filtered = archivedRangeSessions || (fullSessionsArchive ? sessionsSortedDesc() : allSessions);
       if (filterEmployeeUid) filtered = filtered.filter(s => s.uid === filterEmployeeUid);
       if (filterStartDate) filtered = filtered.filter(s => s.startTime && s.startTime.toDate() >= filterStartDate);
       if (filterEndDate) filtered = filtered.filter(s => s.startTime && s.startTime.toDate() <= filterEndDate);
@@ -3716,11 +4010,11 @@
       btn.textContent = 'Menyiapkan backup…';
       try {
         const [usersSnap, sessionsSnap, expensesSnap, accountsSnap, notifSnap] = await Promise.all([
-          getDocs(collection(db, 'users')),
-          getDocs(collection(db, 'sessions')),
-          getDocs(collection(db, 'expenses')),
-          getDocs(collection(db, ACCOUNTS_COLLECTION)),
-          getDocs(collection(db, 'notifications')),
+          getDocs(collection(db, 'users'), 'backup'),
+          getDocs(collection(db, 'sessions'), 'backup'),
+          getDocs(collection(db, 'expenses'), 'backup'),
+          getDocs(collection(db, ACCOUNTS_COLLECTION), 'backup'),
+          getDocs(collection(db, 'notifications'), 'backup'),
         ]);
         const toPlain = (snap) => snap.docs.map(d => {
           const data = d.data();
@@ -3763,7 +4057,7 @@
       try {
         const cutoff = Timestamp.fromDate(new Date(Date.now() - 90 * 24 * 60 * 60 * 1000));
         const q = query(collection(db, 'sessionProofs'), where('createdAt', '<', cutoff));
-        const snap = await getDocs(q);
+        const snap = await getDocs(q, 'bersihkan-foto');
         if (snap.empty) {
           showToast('Gak ada foto yang lebih dari 3 bulan. Storage kamu masih bersih.');
           btn.disabled = false; btn.textContent = originalLabel;
@@ -3786,6 +4080,9 @@
           });
           await batch.commit();
         }
+        idbDeleteMany('proofs', ids).catch(() => {});
+        ids.forEach((id) => { const base = findSessionById(id); if (base) patchLocalSession(id, { ...base, hasProof: false }); });
+        render();
         showToast(`Berhasil bersihin ${ids.length} foto lama. Data sesinya tetap utuh.`);
       } catch (err) {
         showToast('Gagal membersihkan: ' + err.message, true);
@@ -3932,6 +4229,7 @@
             if (row) Object.assign(row, { type, title, amount, date, periode });
           });
           allExpenses.sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
+          expensesOldPersistSoon();
           showToast('Catatan berhasil diperbarui.');
           expenseModalOverlay.classList.remove('show');
           document.getElementById('expenseForm').reset();
@@ -3942,15 +4240,17 @@
         return;
       }
       try {
-        await addDoc(collection(db, 'expenses'), {
+        const newExp = {
           type, title, amount, periode,
           date: Timestamp.fromDate(new Date(dateVal + 'T00:00:00')),
           createdAt: Timestamp.now()
-        });
+        };
+        const newRef = await addDoc(collection(db, 'expenses'), newExp);
         showToast('Catatan berhasil disimpan.');
         expenseModalOverlay.classList.remove('show');
         document.getElementById('expenseForm').reset();
-        listenExpenses();
+        expensePatchLocal('add', { id: newRef.id, ...newExp });   // tampilan diperbarui lokal, tanpa membaca ulang ratusan dokumen
+        render();
       } catch (err) { showToast('Gagal menyimpan: ' + err.message, true); }
     });
 
@@ -3959,7 +4259,7 @@
     let editingSessionId = null;
 
     window.openEditSession = (sessionId) => {
-      const s = allSessions.find(x => x.id === sessionId);
+      const s = findSessionById(sessionId);
       if (!s) return;
       editingSessionId = sessionId;
       document.getElementById('editSessionInfo').textContent =
@@ -4029,7 +4329,7 @@
     document.getElementById('editSessionForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!editingSessionId) return;
-      const s = allSessions.find(x => x.id === editingSessionId);
+      const s = findSessionById(editingSessionId);
       const isStillLive = s?.status === 'active';
       const oldStart = s?.startTime?.toDate();
       const oldEnd = s?.endTime?.toDate();
@@ -4083,8 +4383,10 @@
         }
         showToast('Data sesi berhasil diperbarui.');
         editSessionModalOverlay.classList.remove('show');
+        // arsip diperbarui lokal (0 read) — dulu seluruh arsip dibuang lalu dibaca ulang dari server
+        { const base = findSessionById(editingSessionId); if (base) patchLocalSession(editingSessionId, { ...base, ...payload }); else await patchSessionFromServer(editingSessionId); }
         editingSessionId = null;
-        invalidateFullSessionsArchive();
+        render();
       } catch (err) { showToast('Gagal memperbarui: ' + err.message, true); }
     });
 
@@ -4093,7 +4395,7 @@
     // sia-sia — cukup log ringkas ke console kalau butuh audit teknis.
     document.getElementById('deleteSessionBtn').addEventListener('click', async () => {
       if (!editingSessionId) return;
-      const s = allSessions.find(x => x.id === editingSessionId);
+      const s = findSessionById(editingSessionId);
       if (s?.status === 'active') { showToast('Sesi ini masih live, gak bisa dihapus. Akhiri dulu sesinya.', true); return; }
       const label = `${s?.employeeName || '-'} — ${s?.startTime ? s.startTime.toDate().toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}) : '-'}`;
       if (!confirm(`Hapus PERMANEN data sesi ini?\n\n${label}\n\nData yang udah dihapus gak bisa dikembaliin lagi (kecuali kamu punya file backup).`)) return;
@@ -4105,8 +4407,9 @@
         }
         showToast('Data sesi berhasil dihapus.');
         editSessionModalOverlay.classList.remove('show');
+        removeLocalSessions([editingSessionId]);
         editingSessionId = null;
-        invalidateFullSessionsArchive();
+        render();
       } catch (err) { showToast('Gagal menghapus: ' + err.message, true); }
     });
 
@@ -4252,8 +4555,9 @@
           });
         }
         showToast('Sesi live manual berhasil disimpan.');
-        invalidateFullSessionsArchive();
+        patchLocalSession(newDocRef.id, payload);
         manualSessionModalOverlay.classList.remove('show');
+        render();
       } catch (err) {
         showToast('Gagal menyimpan sesi: ' + err.message, true);
       }
