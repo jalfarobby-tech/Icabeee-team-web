@@ -488,8 +488,8 @@
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
     import {
       initializeFirestore, persistentLocalCache, persistentSingleTabManager,
-      doc, getDoc as _getDoc, getDocs as _getDocs, getDocsFromServer as _getDocsFromServer, setDoc, collection, addDoc, updateDoc, waitForPendingWrites,
-      query, where, orderBy, onSnapshot as _onSnapshot, Timestamp, limit
+      doc, getDoc, getDocs, getDocsFromServer, setDoc, collection, addDoc, updateDoc, waitForPendingWrites,
+      query, where, orderBy, onSnapshot, Timestamp, limit
     } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
     const ACCOUNTS_COLLECTION = 'liveAccounts';
 
@@ -516,50 +516,6 @@
     const db = initializeFirestore(app, {
       localCache: persistentLocalCache({ tabManager: persistentSingleTabManager() })
     });
-
-    // ───────── Penghitung read (debug) ─────────
-    // Menghitung dokumen yang dibaca per bagian kode di perangkat ini. Lencana kecil muncul HANYA kalau halaman dibuka
-    // dengan ?debug=reads (matikan: ?debug=off). Di konsol: readStats().
-    function rcDayKey() { const d = new Date(); return 'icabeee-reads-karyawan-' + d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-    const RC = { total: 0, by: {}, day: { total: 0, by: {} }, key: rcDayKey() };
-    try { RC.day = JSON.parse(localStorage.getItem(RC.key) || '') || RC.day; } catch (e) {}
-    try { if (/[?&]debug=reads/.test(location.search)) localStorage.setItem('icabeee-rc-debug', '1'); if (/[?&]debug=off/.test(location.search)) localStorage.removeItem('icabeee-rc-debug'); } catch (e) {}
-    let rcTimer = null;
-    function rcAdd(label, n) {
-      if (!n) return;
-      label = label || 'lainnya';
-      const k = rcDayKey(); if (k !== RC.key) { RC.key = k; RC.day = { total: 0, by: {} }; }
-      RC.total += n; RC.by[label] = (RC.by[label] || 0) + n;
-      RC.day.total += n; RC.day.by[label] = (RC.day.by[label] || 0) + n;
-      if (!rcTimer) rcTimer = setTimeout(() => { rcTimer = null; try { localStorage.setItem(RC.key, JSON.stringify(RC.day)); } catch (e) {} rcRender(); }, 1200);
-    }
-    function rcRender() {
-      let on = false; try { on = localStorage.getItem('icabeee-rc-debug') === '1'; } catch (e) {}
-      if (!on || !document.body) return;
-      let b = document.getElementById('rcBadge');
-      if (!b) {
-        b = document.createElement('div'); b.id = 'rcBadge';
-        b.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:9998;background:#111;color:#fff;font:600 11px/1.4 sans-serif;padding:7px 10px;border-radius:10px;cursor:pointer;max-width:260px;opacity:.92;';
-        b.addEventListener('click', () => { b.dataset.open = b.dataset.open === '1' ? '0' : '1'; rcRender(); });
-        document.body.appendChild(b);
-      }
-      const rows = (o) => Object.keys(o).sort((x, y) => o[y] - o[x]).map(k => k + ': ' + o[k].toLocaleString('id-ID')).join('<br>');
-      b.innerHTML = 'Reads sesi ini ' + RC.total.toLocaleString('id-ID') + ' · hari ini (perangkat ini) ' + RC.day.total.toLocaleString('id-ID')
-        + (b.dataset.open === '1' ? '<hr style="border:0;border-top:1px solid #555;margin:6px 0"><b>Sesi ini</b><br>' + rows(RC.by) + '<br><b style="display:block;margin-top:4px">Hari ini</b>' + rows(RC.day.by) : '');
-    }
-    window.readStats = () => { console.log('Sesi ini:', RC.total); console.table(RC.by); console.log('Hari ini (perangkat ini):', RC.day.total); console.table(RC.day.by); return RC; };
-    // pembungkus: nama sama dengan fungsi SDK, label (opsional) menandai asal read. Hasil dari cache lokal tidak dihitung.
-    function getDocs(q, label) { return _getDocs(q).then((snap) => { if (!snap.metadata.fromCache) rcAdd(label || 'lainnya', Math.max(snap.size, 1)); return snap; }); }
-    function getDocsFromServer(q, label) { return _getDocsFromServer(q).then((snap) => { rcAdd(label || 'lainnya', Math.max(snap.size, 1)); return snap; }); }
-    function getDoc(ref, label) { return _getDoc(ref).then((snap) => { if (!snap.metadata.fromCache) rcAdd(label || 'getDoc', 1); return snap; }); }
-    function onSnapshot(q, onNext, onErr, label) {
-      let first = true;
-      return _onSnapshot(q, (snap) => {
-        if (!snap.metadata.fromCache) rcAdd(label || 'sesi-aktif-listener', first ? Math.max(snap.size, 1) : snap.docChanges().filter(c => c.type !== 'removed').length);
-        first = false;
-        onNext(snap);
-      }, onErr);
-    }
 
     // ── dark mode ──
     const root = document.documentElement;
@@ -602,7 +558,7 @@
     async function listenLiveAccounts() {
       try {
         const q = query(collection(db, ACCOUNTS_COLLECTION), where('active', '==', true), limit(150));
-        const snap = await getDocsFromServer(q, 'akun-live').catch(() => getDocs(q)); // paksa ambil dari server asli dulu (bukan cache lokal); kalau lagi offline beneran, baru fallback ke cache
+        const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // paksa ambil dari server asli dulu (bukan cache lokal); kalau lagi offline beneran, baru fallback ke cache
         liveAccounts = [];
         snap.forEach(d => liveAccounts.push({ id: d.id, ...d.data() }));
         liveAccounts.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'id'));
@@ -754,7 +710,7 @@
 
     onAuthStateChanged(auth, async (user) => {
       if (!user) { window.location.href = 'login.html'; return; }
-      const snap = await getDoc(doc(db, 'users', user.uid), 'profil-user');
+      const snap = await getDoc(doc(db, 'users', user.uid));
       if (!snap.exists() || snap.data().role !== 'karyawan') { window.location.href = 'login.html'; return; }
       if (snap.data().active === false) {
         await signOut(auth);
@@ -853,7 +809,7 @@
       if (!currentUser) return;
       try {
         const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), where('status', '==', 'active'));
-        const snap = await getDocsFromServer(q, 'resync-sesi-aktif');
+        const snap = await getDocsFromServer(q);
         if (!snap.empty) {
           const d = snap.docs[0];
           activeSessionId = d.id; activeSessionStart = d.data().startTime;
@@ -909,7 +865,7 @@
     async function listenHistory() {
       try {
         const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), where('status', '==', 'selesai'), orderBy('startTime', 'desc'), limit(historyLimit));
-        const snap = await getDocsFromServer(q, 'riwayat-20').catch(() => getDocs(q)); // paksa ambil dari server asli dulu (bukan cache lokal); kalau lagi offline beneran, baru fallback ke cache
+        const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // paksa ambil dari server asli dulu (bukan cache lokal); kalau lagi offline beneran, baru fallback ke cache
         if (snap.empty) {
           historyList.innerHTML = `<div class="empty-state">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
@@ -983,7 +939,7 @@
     function fetchMySessions() {
       if (!mySessionsInflight) {
         const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), orderBy('startTime', 'desc'), limit(1000));
-        const pr = (async () => await getDocsFromServer(q, 'statistik-sesi-1000').catch(() => getDocs(q)))(); // server dulu, fallback cache kalau offline
+        const pr = (async () => await getDocsFromServer(q).catch(() => getDocs(q)))(); // server dulu, fallback cache kalau offline
         mySessionsInflight = pr;
         const done = () => { if (mySessionsInflight === pr) mySessionsInflight = null; };
         pr.then(() => { lastHeavyLoadAt = Date.now(); done(); }, done);
