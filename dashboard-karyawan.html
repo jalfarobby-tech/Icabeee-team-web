@@ -488,7 +488,7 @@
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
     import {
       initializeFirestore, persistentLocalCache, persistentSingleTabManager,
-      doc, getDoc, getDocs, getDocsFromServer, setDoc, collection, addDoc, updateDoc, waitForPendingWrites,
+      doc, getDoc, getDocFromCache, getDocs, getDocsFromServer, getDocsFromCache, setDoc, collection, addDoc, updateDoc, waitForPendingWrites,
       query, where, orderBy, onSnapshot, Timestamp, limit
     } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
     const ACCOUNTS_COLLECTION = 'liveAccounts';
@@ -826,6 +826,7 @@
       // dashboard pertama dibuka — ikut disegerin di sini biar gak nyangkut
       // basi kayak riwayat.
       if (Date.now() - lastHeavyLoadAt >= HEAVY_REFRESH_MS) {
+        mySessionsForceNext = true;
         listenHistory();
         listenStats();
         listenAttendanceSessions();
@@ -864,8 +865,11 @@
     // Banyak" & ganti akun tetap jalan normal, tinggal fetch ulang manual.
     async function listenHistory() {
       try {
-        const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), where('status', '==', 'selesai'), orderBy('startTime', 'desc'), limit(historyLimit));
-        const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // paksa ambil dari server asli dulu (bukan cache lokal); kalau lagi offline beneran, baru fallback ke cache
+        // Riwayat diambil dari daftar sesi yang SUDAH dimuat (fetchMySessions) — tidak ada query tambahan.
+        // "Muat Lebih Banyak" juga lokal (0 read).
+        const all = await fetchMySessions();
+        const finished = all.filter(d => d.data().status === 'selesai');
+        const snap = { empty: finished.length === 0, size: Math.min(finished.length, historyLimit), forEach: (fn) => finished.slice(0, historyLimit).forEach(fn) };
         if (snap.empty) {
           historyList.innerHTML = `<div class="empty-state">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 2.5"/></svg>
@@ -910,7 +914,7 @@
           historyList.appendChild(el);
         });
 
-        if (snap.size >= historyLimit) {
+        if (finished.length > historyLimit) {
           const moreBtn = document.createElement('button');
           moreBtn.className = 'btn';
           moreBtn.style.cssText = 'width:100%; padding:11px; margin-top:10px;';
@@ -936,15 +940,45 @@
     // mengoreksi data. Jadi saat balik ke tab, cukup muat ulang kalau sudah > 30 menit (sebelumnya 5 menit) — hemat banyak read
     // karena karyawan sering bolak-balik ke app TikTok saat live.
     const HEAVY_REFRESH_MS = 30 * 60 * 1000;
+    let mySessionsDocs = null;      // hasil terakhir (array QueryDocumentSnapshot), dipakai bersama riwayat/statistik/absensi
+    let mySessionsForceNext = false; // true = lewati cache lokal, ambil dari server
     function fetchMySessions() {
+      if (mySessionsDocs && !mySessionsForceNext) return Promise.resolve(mySessionsDocs);
       if (!mySessionsInflight) {
         const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), orderBy('startTime', 'desc'), limit(1000));
-        const pr = (async () => await getDocsFromServer(q).catch(() => getDocs(q)))(); // server dulu, fallback cache kalau offline
+        const heavyKey = 'icabeee-heavy-' + currentUser.uid;
+        const forced = mySessionsForceNext;
+        const pr = (async () => {
+          // Halaman dimuat ulang (misal tab di-discard saat pindah ke TikTok) dalam 30 menit sejak ambil dari server:
+          // pakai cache lokal (0 read) alih-alih membaca ulang sampai 1000 sesi.
+          let fresh = false;
+          try { fresh = !forced && (Date.now() - Number(localStorage.getItem(heavyKey) || 0)) < HEAVY_REFRESH_MS; } catch (e) {}
+          if (fresh) {
+            try { const c = await getDocsFromCache(q); if (!c.empty) return c.docs; } catch (e) { /* cache kosong: lanjut ke server */ }
+          }
+          const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // server dulu, fallback cache kalau offline
+          try { localStorage.setItem(heavyKey, String(Date.now())); } catch (e) {}
+          return snap.docs;
+        })();
         mySessionsInflight = pr;
         const done = () => { if (mySessionsInflight === pr) mySessionsInflight = null; };
-        pr.then(() => { lastHeavyLoadAt = Date.now(); done(); }, done);
+        pr.then((docs) => { mySessionsDocs = docs; mySessionsForceNext = false; lastHeavyLoadAt = Date.now(); done(); }, done);
       }
       return mySessionsInflight;
+    }
+    // Dipakai setelah selesai live: perbarui satu sesi dari cache lokal (hasil tulisan sendiri), tanpa baca server.
+    async function applyFinishedSessionLocally(sessionId) {
+      try {
+        const fresh = await getDocFromCache(doc(db, 'sessions', sessionId));
+        if (!fresh.exists() || !mySessionsDocs) throw new Error('no-cache');
+        const rest = mySessionsDocs.filter(d => d.id !== sessionId);
+        rest.push(fresh);
+        rest.sort((a, b) => (b.data().startTime?.toMillis?.() ?? 0) - (a.data().startTime?.toMillis?.() ?? 0));
+        mySessionsDocs = rest;
+      } catch (e) {
+        mySessionsForceNext = true; // cadangan: kalau cache tidak ada, baca ulang dari server
+        mySessionsDocs = null;
+      }
     }
     async function listenStats() {
       try {
@@ -1306,9 +1340,12 @@
           showToast('Data live tersimpan');
           // Riwayat/statistik/absensi udah bukan listener real-time lagi (hemat kuota),
           // jadi begitu sesi kelar, tarik ulang manual biar UI langsung kelihatan update.
-          listenHistory();
-          listenStats();
-          listenAttendanceSessions();
+          // Sesi yang baru selesai diambil dari cache lokal (hasil tulisan sendiri) — tidak membaca ulang 1000 sesi.
+          applyFinishedSessionLocally(sessionIdToClose).then(() => {
+            listenHistory();
+            listenStats();
+            listenAttendanceSessions();
+          });
         })
         .catch(err => {
           // di sini baru beneran gagal (bukan cuma lambat) — form dibiarin kebuka
