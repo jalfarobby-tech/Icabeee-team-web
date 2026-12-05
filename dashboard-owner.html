@@ -1522,8 +1522,9 @@
     import { initializeAppCheck, ReCaptchaV3Provider } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app-check.js";
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-auth.js";
     import {
-      getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where,
-      onSnapshot, orderBy, Timestamp, arrayUnion, writeBatch, getDocs, limit
+      initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+      doc, getDoc as _getDoc, getDocFromCache, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where,
+      onSnapshot as _onSnapshot, orderBy, Timestamp, arrayUnion, writeBatch, getDocs as _getDocs, limit
     } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
 
     const firebaseConfig = {
@@ -1541,7 +1542,42 @@
       isTokenAutoRefreshEnabled: true
     });
     const auth = getAuth(app);
-    const db = getFirestore(app);
+    // Cache lokal permanen (IndexedDB): foto bukti yang sudah pernah dibuka tidak dibaca ulang dari server,
+    // dan listener sesi hanya menagih dokumen yang berubah kalau halaman dibuka ulang dalam waktu singkat.
+    const db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+    });
+
+    // ── Penghitung read (diagnosa) ── aktif hanya kalau URL ada ?debug=reads. Tanpa itu tidak ada tampilan apa pun.
+    // Lihat rincian di konsol lewat readStats().
+    const _readStats = {};
+    function _labelOf(q) {
+      try { return (q.path || q._query?.path?.canonicalString?.() || 'query').toString(); } catch (e) { return 'query'; }
+    }
+    function _countReads(label, n) { _readStats[label] = (_readStats[label] || 0) + n; }
+    window.readStats = () => { const t = Object.values(_readStats).reduce((a, b) => a + b, 0); console.table({ ..._readStats, TOTAL: t }); return { ..._readStats, TOTAL: t }; };
+    async function getDocs(q) { const r = await _getDocs(q); _countReads(_labelOf(q), Math.max(r.size, 1)); return r; }
+    async function getDoc(ref) { const r = await _getDoc(ref); _countReads(ref.path, 1); return r; }
+    function onSnapshot(q, ok, err) {
+      const label = 'snapshot:' + _labelOf(q);
+      return _onSnapshot(q, (snap) => {
+        if (!snap.metadata.fromCache) _countReads(label, snap.docChanges().length);
+        ok(snap);
+      }, err);
+    }
+    try {
+      const dbgParam = new URLSearchParams(location.search).get('debug');
+      if (dbgParam === 'reads') localStorage.setItem('icabeee-debug-reads', '1');
+      if (dbgParam === 'off') localStorage.removeItem('icabeee-debug-reads');
+      if (localStorage.getItem('icabeee-debug-reads') === '1') {
+        const badge = document.createElement('div');
+        badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99999;background:#111;color:#fff;font:11px/1.2 monospace;padding:5px 8px;border-radius:8px;opacity:.85;cursor:pointer';
+        badge.title = 'Klik untuk rincian di konsol';
+        badge.addEventListener('click', () => window.readStats());
+        document.body.appendChild(badge);
+        setInterval(() => { badge.textContent = 'reads: ' + Object.values(_readStats).reduce((a, b) => a + b, 0); }, 2000);
+      }
+    } catch (e) { /* diagnosa saja, abaikan */ }
     const ACCOUNTS_COLLECTION = 'liveAccounts';
 
     // ── real-time clock ──
@@ -1815,7 +1851,7 @@
         listenNotifications();   // bisa dibuat owner/HRD lain, jadi tetap tiap 15 menit
         if (Date.now() - lastSlowRefreshAt >= SLOW_REFRESH_MS - 60 * 1000) {
           lastSlowRefreshAt = Date.now();
-          if (currentUserRole !== 'hrd') listenExpenses();
+          if (currentUserRole !== 'hrd') refreshExpensesIncremental();
           listenUsers();
           listenLiveAccounts();
         }
@@ -1864,7 +1900,8 @@
         allSessions = [];
         snap.forEach((d) => allSessions.push({ id: d.id, ...d.data() }));
         render();
-        autoCloseForgottenSessions();
+        // Jangan auto-tutup berdasarkan data cache yang mungkin basi (sesi bisa sudah ditutup di server).
+        if (!snap.metadata.fromCache) autoCloseForgottenSessions();
       }, (err) => {
         showToast('Gagal memuat data sesi live: ' + err.message, true);
         console.error(err);
@@ -1904,6 +1941,23 @@
     // juga, fetch sekali + refresh berkala aja.
     const EXPENSE_FETCH_LIMIT = 300;
     let expensesOlderCache = null; // riwayat penuh, diambil 1x per tab HANYA kalau data > limit
+    let expensesFullLoadedOnce = false;
+    // Refresh berkala: cukup tarik catatan BARU (createdAt lebih baru dari yang sudah dimuat) — biasanya 0-1 read.
+    // Hapus/ubah/tambah dari tab ini sudah memperbarui data lokal. Hapus/ubah oleh owner lain muncul setelah halaman dimuat ulang.
+    async function refreshExpensesIncremental() {
+      if (!expensesFullLoadedOnce) return listenExpenses();
+      try {
+        let newest = 0;
+        [allExpenses, expensesOlderCache || []].forEach(arr => arr.forEach(e => { const t = e.createdAt?.toMillis?.() ?? 0; if (t > newest) newest = t; }));
+        if (!newest) return listenExpenses();
+        const snap = await getDocs(query(collection(db, 'expenses'), where('createdAt', '>', Timestamp.fromMillis(newest))));
+        if (snap.empty) return;
+        const have = new Set(allExpenses.map(e => e.id));
+        snap.forEach((d) => { if (!have.has(d.id)) allExpenses.push({ id: d.id, ...d.data() }); });
+        allExpenses.sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
+        render();
+      } catch (err) { console.error('Gagal refresh pengeluaran:', err); }
+    }
     async function listenExpenses() {
       try {
         const col = collection(db, 'expenses');
@@ -1925,6 +1979,7 @@
           recent.forEach(e => map.set(e.id, e));
           allExpenses = Array.from(map.values()).sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
         }
+        expensesFullLoadedOnce = true;
         expensesLoaded = true; // dipakai kartu Performa (laba bersih); gak ada baca Firestore baru
         render();
       } catch (err) {
@@ -1944,10 +1999,16 @@
     // makanya HRD di-skip biar gak kena permission-denied percuma.
     async function cleanupOldNotifications() {
       if (currentUserRole !== 'owner') return;
+      // Cukup 1x per 6 jam per perangkat (dulu tiap 15 menit, dan tiap query kosong tetap dihitung 1 read).
+      try {
+        const last = Number(localStorage.getItem('icabeee-notif-cleanup') || 0);
+        if (Date.now() - last < 6 * 60 * 60 * 1000) return;
+      } catch (e) { /* localStorage tidak tersedia: lanjut saja */ }
       try {
         const cutoff = Timestamp.fromDate(new Date(Date.now() - 3 * 24 * 60 * 60 * 1000));
         const q = query(collection(db, 'notifications'), where('createdAt', '<', cutoff));
         const snap = await getDocs(q);
+        try { localStorage.setItem('icabeee-notif-cleanup', String(Date.now())); } catch (e) {}
         if (snap.empty) return;
         const ids = snap.docs.map(d => d.id);
         for (let i = 0; i < ids.length; i += 250) {
@@ -1955,16 +2016,33 @@
           ids.slice(i, i + 250).forEach(id => batch.delete(doc(db, 'notifications', id)));
           await batch.commit();
         }
+        const gone = new Set(ids);
+        allNotifications = allNotifications.filter(n => !gone.has(n.id));
       } catch (err) { console.error('Gagal auto-cleanup notifications:', err); }
     }
 
+    // Muat pertama: sampai 150 notifikasi. Polling berikutnya: HANYA yang lebih baru dari yang sudah dimuat
+    // (biasanya 0-1 read, dulu 150 read tiap 15 menit).
+    let notificationsLoadedOnce = false;
     async function listenNotifications() {
       try {
         await cleanupOldNotifications();
-        const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(150));
-        const snap = await getDocs(q);
-        allNotifications = [];
-        snap.forEach((d) => allNotifications.push({ id: d.id, ...d.data() }));
+        const col = collection(db, 'notifications');
+        const newest = notificationsLoadedOnce ? allNotifications[0]?.createdAt : null;
+        if (!notificationsLoadedOnce || !newest) {
+          const snap = await getDocs(query(col, orderBy('createdAt', 'desc'), limit(150)));
+          allNotifications = [];
+          snap.forEach((d) => allNotifications.push({ id: d.id, ...d.data() }));
+          notificationsLoadedOnce = true;
+        } else {
+          const snap = await getDocs(query(col, where('createdAt', '>', newest), orderBy('createdAt', 'desc'), limit(150)));
+          if (!snap.empty) {
+            const have = new Set(allNotifications.map(n => n.id));
+            const fresh = [];
+            snap.forEach((d) => { if (!have.has(d.id)) fresh.push({ id: d.id, ...d.data() }); });
+            allNotifications = fresh.concat(allNotifications).slice(0, 150);
+          }
+        }
         renderNotifications();
         renderRiwayatEditTable();
       } catch (err) { console.error(err); }
@@ -2150,9 +2228,12 @@
     async function markAllNotificationsRead() {
       const unread = allNotifications.filter(n => !(n.readBy || []).includes(currentOwnerUid));
       for (const n of unread) {
-        try { await updateDoc(doc(db, 'notifications', n.id), { readBy: arrayUnion(currentOwnerUid) }); }
-        catch (err) { console.error(err); }
+        try {
+          await updateDoc(doc(db, 'notifications', n.id), { readBy: arrayUnion(currentOwnerUid) });
+          n.readBy = (n.readBy || []).concat(currentOwnerUid); // perbarui lokal, tanpa baca ulang
+        } catch (err) { console.error(err); }
       }
+      if (unread.length) renderNotifications();
     }
 
     let riwayatEditPageSize = 25;
@@ -2329,7 +2410,12 @@
       try {
         // Foto baru diambil DI SINI, pas beneran mau diliat — bukan sebelumnya
         // pas nampilin tabel. Ini yang bikin loading tabel Riwayat jadi ringan.
-        const snap = await getDoc(doc(db, 'sessionProofs', sessionId));
+        // Foto bukti tidak pernah berubah (rules: update = false), jadi cukup dibaca dari server SEKALI.
+        // Selanjutnya diambil dari cache lokal (0 read).
+        const proofRef = doc(db, 'sessionProofs', sessionId);
+        let snap = null;
+        try { snap = await getDocFromCache(proofRef); } catch (e) { snap = null; }
+        if (!snap || !snap.exists()) snap = await getDoc(proofRef);
         if (snap.exists()) {
           lightboxImg.src = snap.data().photo;
         } else {
@@ -3446,8 +3532,10 @@
       if (!confirm('Hapus catatan ini?')) return;
       try {
         await deleteDoc(doc(db, 'expenses', id));
+        allExpenses = allExpenses.filter(x => x.id !== id);
+        if (expensesOlderCache) expensesOlderCache = expensesOlderCache.filter(x => x.id !== id);
         showToast('Catatan berhasil dihapus.');
-        listenExpenses();
+        render();
       } catch (err) { showToast('Gagal menghapus: ' + err.message, true); }
     };
 
@@ -3942,15 +4030,18 @@
         return;
       }
       try {
-        await addDoc(collection(db, 'expenses'), {
+        const newExpense = {
           type, title, amount, periode,
           date: Timestamp.fromDate(new Date(dateVal + 'T00:00:00')),
           createdAt: Timestamp.now()
-        });
+        };
+        const newRef = await addDoc(collection(db, 'expenses'), newExpense);
+        allExpenses.push({ id: newRef.id, ...newExpense }); // tambah lokal, tanpa baca ulang 300 dokumen
+        allExpenses.sort((a, b) => (b.date?.toMillis?.() ?? 0) - (a.date?.toMillis?.() ?? 0));
         showToast('Catatan berhasil disimpan.');
         expenseModalOverlay.classList.remove('show');
         document.getElementById('expenseForm').reset();
-        listenExpenses();
+        render();
       } catch (err) { showToast('Gagal menyimpan: ' + err.message, true); }
     });
 
