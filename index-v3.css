@@ -61,3 +61,35 @@
   .hv-stack .htc-text{font-size:.84rem}
 }
 @media (prefers-reduced-motion:reduce){.hero-visual{transition:none}}
+
+/* ═══ Tampilan HP (≤700px): lebih ringkas, pola geser seperti aplikasi ═══ */
+@media (max-width:700px){
+  /* Foto kolaborasi: strip geser, kartu besar dengan sedikit kartu berikutnya mengintip */
+  .collab-grid{display:flex;grid-template-columns:none;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:-18px;padding-inline:18px;scroll-padding-inline:18px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .collab-grid::-webkit-scrollbar{display:none}
+  .collab-card{flex:0 0 66%;scroll-snap-align:start;aspect-ratio:3/4}
+  .collab-card img{width:100%;height:100%;object-fit:cover}
+
+  /* Live e-commerce: 6 kartu bertumpuk jadi satu baris geser (menghemat ±800px) */
+  .lc-list{display:flex;grid-template-columns:none;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:-28px;padding:0 28px 6px;scroll-padding-inline:28px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .lc-list::-webkit-scrollbar{display:none}
+  .lc-item,.lc-item:nth-child(1),.lc-item:nth-child(6){flex:0 0 76%;scroll-snap-align:start;grid-column:auto;grid-row:auto;min-height:196px;flex-direction:column;align-items:stretch;gap:8px;padding:22px}
+  .lc-item:nth-child(1){flex-basis:82%;justify-content:flex-end}
+
+  /* Daftar keunggulan: garis tipis, bukan kartu bertumpuk */
+  .why ul{gap:0}
+  .why li{background:none;border:0!important;border-top:1px solid var(--border)!important;border-radius:0;padding:18px 0}
+  .why li:first-child{border-top:0!important}
+
+  /* Brand: 2 kolom, logo di kiri dan nama di kanan (baris pendek, tidak ada sisa satu kotak sendirian) */
+  .clients{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .client{flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;padding:10px 12px;border-radius:14px;text-align:left}
+  .client img{flex:0 0 36px;width:36px;height:36px;object-fit:contain;margin:0}
+  .client > :not(img){font-size:.76rem;line-height:1.3;text-align:left}
+  .client-text{flex:0 0 36px;width:36px;height:36px;font-size:1rem;border-radius:50%;background:#fff;justify-content:center}
+
+  /* Footer: kolom kontak selebar layar, nomor tidak terpotong */
+  .foot-grid > :last-child{grid-column:1/-1}
+  .foot-grid ul a{white-space:nowrap}
+  .wa-float{bottom:max(16px,env(safe-area-inset-bottom))}
+}
