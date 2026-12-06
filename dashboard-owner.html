@@ -874,6 +874,31 @@
   .rev-prog i{ display:block; height:100%; width:0; border-radius:99px; transition:width .45s ease; }
   .rev-exp-sub{ font-size:.78rem; color:var(--muted); line-height:1.45; }
   .rev-exp-sub.over{ color:var(--neg); font-weight:600; }
+  .rev-ctx{ font-size:.8rem; color:var(--muted); line-height:1.4; }
+  .rev-compare .rev-title{ gap:4px; }
+  .rev-badge{ display:inline-flex; align-items:center; gap:4px; width:max-content; padding:2px 8px; border-radius:999px; background:var(--bg); border:1px solid var(--border); }
+  .rev-metric-note{ font-size:.72rem; color:var(--muted); line-height:1.35; }
+  .rev-tiles{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
+  .rev-tile{ display:flex; flex-direction:column; gap:3px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; min-width:0; }
+  .rev-tile span{ font-size:.74rem; color:var(--muted); }
+  .rev-tile b{ font-family:var(--mono); font-size:.98rem; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .rev-tile small{ font-size:.7rem; color:var(--muted); line-height:1.35; }
+  .rev-tile.muted b{ color:var(--muted); font-weight:500; font-family:var(--di); font-size:.82rem; white-space:normal; }
+  .rev-comp{ display:flex; gap:3px; height:10px; border-radius:99px; overflow:hidden; margin:12px 0 10px; }
+  .rev-comp i{ display:block; height:100%; min-width:3px; }
+  .rev-comp:empty{ background:var(--border); }
+  .rev-callout{ margin:12px 0 0; padding:10px 12px; background:var(--bg); border-radius:10px; font-size:.76rem; line-height:1.5; color:var(--muted); }
+  .rev-callout:empty{ display:none; }
+  .exp-name small{ color:var(--muted); font-weight:500; font-size:.74rem; }
+  .dl{ font-weight:600; font-variant-numeric:tabular-nums; }
+  .dl.up, .dl.good{ color:var(--pos); }
+  .dl.down, .dl.bad{ color:var(--neg); }
+  html[data-style="glass"] .rev-tile, html[data-style="glass"] .rev-callout{ background:var(--glass-soft); border-color:var(--border); }
+  @media (max-width:560px){
+    .rev-tiles{ grid-template-columns:1fr; gap:8px; }
+    .rev-tile{ flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:2px 12px; }
+    .rev-tile small{ flex-basis:100%; }
+  }
   .exp-hero{ padding:16px 18px; background:var(--bg); border:1px solid var(--border); border-radius:14px; }
   .exp-hero .rev-metric-num{ display:block; margin-top:6px; }
   .exp-list{ margin-top:6px; }
@@ -1230,7 +1255,7 @@
         <div class="tab-panel" id="panel-pendapatan">
           <div class="chart-card rev-compare" id="revCompareCard" hidden>
             <div class="rev-head">
-              <div class="rev-title"><h4 class="rev-title-m">Performa Pendapatan</h4><span class="rev-badge">Khusus owner</span></div>
+              <div class="rev-title"><h4 class="rev-title-m">Performa Pendapatan</h4><span class="rev-ctx" id="revCtx"></span><span class="rev-badge">Khusus owner</span></div>
               <div class="rev-seg" role="tablist" aria-label="Periode">
                 <button type="button" role="tab" data-rev-view="bulan" aria-selected="true">Bulan ini</button>
                 <button type="button" role="tab" data-rev-view="tiga" aria-selected="false">3 bulan</button>
@@ -1240,10 +1265,10 @@
             <div class="rev-view" id="revViewBulan">
               <div class="rev-duo">
                 <div class="rev-metric"><span class="rev-metric-label" id="revNowLabel">Pendapatan</span><b class="rev-metric-num" id="revNowNum">Rp 0</b><span class="rev-delta" id="revDelta">—</span></div>
-                <div class="rev-metric"><span class="rev-metric-label" id="revLabaLabel">Laba bersih</span><b class="rev-metric-num" id="revLabaNum">—</b><span class="rev-delta" id="revLabaDelta">—</span></div>
+                <div class="rev-metric"><span class="rev-metric-label" id="revLabaLabel">Laba bersih</span><b class="rev-metric-num" id="revLabaNum">—</b><span class="rev-delta" id="revLabaDelta">—</span><span class="rev-metric-note">8% dari pendapatan, dikurangi pengeluaran &amp; gaji</span></div>
               </div>
               <div class="chart-wrap rev-chart" id="revChartWrap"><canvas id="revCompareChart"></canvas></div>
-              <div class="rev-rows" id="revRows"></div>
+              <div class="rev-tiles" id="revRows"></div>
 
               <div class="rev-sub" id="revExpSub">
                 <h5 class="rev-sub-title">Pengeluaran &amp; Gaji</h5>
@@ -1253,11 +1278,11 @@
                     <span class="ec-chip" id="revExpFinal">—</span>
                   </div>
                   <b class="rev-metric-num" id="revExpNum">—</b>
-                  <div class="rev-prog"><i id="revExpBar"></i></div>
+                  <div class="rev-comp" id="revExpComp" aria-hidden="true"></div>
                   <span class="rev-exp-sub" id="revExpSubTxt">—</span>
                 </div>
                 <div class="exp-list" id="revExpRows"></div>
-                <p class="rev-hint" id="revExpCurNote"></p>
+                <p class="rev-callout" id="revExpCurNote"></p>
               </div>
             </div>
 
@@ -3237,7 +3262,7 @@
       const mon = (d) => d.toLocaleDateString('id-ID', { month: 'long' });
       const monS = (d) => d.toLocaleDateString('id-ID', { month: 'short' });
       const rng = (n, d) => (n <= 1 ? '1' : '1–' + n) + ' ' + monS(d);
-      const font = { size: 10, family: "'IBM Plex Sans', sans-serif" };
+      const font = { size: 11, family: "'IBM Plex Sans', sans-serif" };
       const dark = chartIsDark();
       const acc = dark ? '0,194,122' : '61,106,151';
       const negRgb = dark ? '248,113,113' : '180,35,24';
@@ -3270,11 +3295,12 @@
       });
 
       if (revView === 'bulan') {
-        const ref = 'vs ' + rng(sameDay, prev.date);
+        const ref = 'vs periode sama bulan lalu';
+        T('revCtx', 'Per ' + today + ' ' + monS(now) + ' · dibanding ' + rng(sameDay, prev.date) + ', periode yang sama bulan lalu');
         T('revNowLabel', 'Pendapatan ' + rng(today, now));
         T('revNowNum', revRp(thisTotal));
         if (prevSame > 0) { const diff = thisTotal - prevSame; setDelta('revDelta', diff, (diff >= 0 ? '▲ ' : '▼ ') + revPct(diff / prevSame * 100) + ' ' + ref); }
-        else if (thisTotal > 0) { document.getElementById('revDelta').className = 'rev-delta'; T('revDelta', 'Belum ada pembanding'); }
+        else if (thisTotal > 0) { document.getElementById('revDelta').className = 'rev-delta'; T('revDelta', 'Bulan lalu belum ada data'); }
         else setDelta('revDelta', 0, null);
 
         T('revLabaLabel', 'Laba bersih ' + rng(today, now));
@@ -3283,13 +3309,18 @@
         else {
           T('revLabaNum', revRpS(labaThis)); if (labaThis < 0) lbNum.classList.add('rev-neg');
           const dl = labaThis - labaPrevSame;
-          if (Math.abs(dl) < 1) { document.getElementById('revLabaDelta').className = 'rev-delta'; T('revLabaDelta', 'sama ' + ref); }
+          if (Math.abs(dl) < 1) { document.getElementById('revLabaDelta').className = 'rev-delta'; T('revLabaDelta', 'sama seperti periode sama bulan lalu'); }
           else setDelta('revLabaDelta', dl, (dl >= 0 ? '▲ ' : '▼ ') + revRp(Math.abs(dl)) + ' ' + ref);
         }
 
-        const rows = [[mon(prev.date) + ' (' + rng(sameDay, prev.date).replace(' ' + monS(prev.date), '') + ')', revRp(prevSame)], ['Total ' + mon(prev.date), revRp(prevFull)]];
-        if (proj !== null) rows.push(['Proyeksi akhir ' + mon(now), revRp(proj)]);
-        document.getElementById('revRows').innerHTML = rows.map(r => '<div><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>').join('');
+        const tile = (label, val, hint, muted) => '<div class="rev-tile' + (muted ? ' muted' : '') + '"><span>' + esc(label) + '</span><b>' + val + '</b>' + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</div>';
+        const tiles = [
+          tile(mon(prev.date) + ' tgl ' + rng(sameDay, prev.date).replace(' ' + monS(prev.date), ''), revRp(prevSame), 'pembanding langsung'),
+          tile('Total ' + mon(prev.date), revRp(prevFull), (thisTotal > 0 && prevFull > 0) ? Math.round(thisTotal / prevFull * 100) + '% sudah tercapai bulan ini' : '')
+        ];
+        if (proj !== null) tiles.push(tile('Proyeksi akhir ' + mon(now), revRp(proj), 'jika laju sama · ' + (proj >= prevFull ? 'di atas' : 'di bawah') + ' total ' + mon(prev.date)));
+        else tiles.push(tile('Proyeksi akhir ' + mon(now), 'Muncul mulai tgl 7', 'butuh data minimal 7 hari', true));
+        document.getElementById('revRows').innerHTML = tiles.join('');
 
         // ── Pengeluaran & Gaji menurut BULAN BEBAN: pembanding utama = bulan lalu vs bulan sebelumnya (tanpa query baru) ──
         // Karena gaji/operasional dibebankan ke bulan sebelum tanggal bayar, bulan berjalan selalu belum lengkap.
@@ -3300,48 +3331,68 @@
         T('revExpHeroLabel', 'Pengeluaran ' + mon(prev.date));
         T('revExpFinal', expensesLoaded ? (final ? 'Final' : 'Belum final') : '—');
         T('revExpNum', expensesLoaded ? revRp(lastTot) : '—');
-        const bar = document.getElementById('revExpBar'), txt = document.getElementById('revExpSubTxt');
+        const txt = document.getElementById('revExpSubTxt');
         txt.className = 'rev-exp-sub';
-        if (!expensesLoaded) { bar.style.width = '0'; txt.textContent = 'memuat…'; }
+        const comp = document.getElementById('revExpComp');
+        comp.innerHTML = (expensesLoaded && lastTot > 0) ? REV_EXP_TYPES.filter(k => prev.expT[k] > 0).map(k => '<i style="width:' + (prev.expT[k] / lastTot * 100) + '%;background:' + expColor[k] + '"></i>').join('') : '';
+        if (!expensesLoaded) { txt.textContent = 'memuat…'; }
         else if (last2Tot > 0) {
-          const over = lastTot > last2Tot;
-          bar.style.width = Math.min(lastTot / last2Tot * 100, 100) + '%';
-          bar.style.background = over ? 'var(--neg)' : 'rgb(' + acc + ')';
-          if (over) { txt.classList.add('over'); txt.textContent = 'Lebih tinggi dari ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')'; }
-          else { txt.textContent = Math.round(lastTot / last2Tot * 100) + '% dari ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')'; }
+          const pc = (lastTot - last2Tot) / last2Tot * 100;
+          if (Math.abs(pc) < 0.05) txt.textContent = 'Sama dengan ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')';
+          else { if (pc > 0) txt.classList.add('over'); txt.textContent = (pc > 0 ? '▲ ' : '▼ ') + revPct(pc) + ' dibanding ' + mon(last2.date) + ' (' + revRp(last2Tot) + ')'; }
         } else {
-          bar.style.width = '0';
           txt.textContent = lastTot > 0 ? mon(last2.date) + ' belum ada data' : 'Belum ada pengeluaran ' + mon(prev.date);
         }
+        const expDelta = (k) => {
+          if (!(last2.expT[k] > 0)) return '';
+          const pc = (prev.expT[k] - last2.expT[k]) / last2.expT[k] * 100;
+          if (Math.abs(pc) < 0.5) return '<span class="dl">sama</span> · ';
+          return '<span class="dl ' + (pc > 0 ? 'bad' : 'good') + '">' + (pc > 0 ? '▲ ' : '▼ ') + revPct(pc) + '</span> · ';
+        };
         document.getElementById('revExpRows').innerHTML = expensesLoaded
-          ? REV_EXP_TYPES.map(k => '<div class="exp-row"><span class="exp-name"><i class="exp-dot" style="background:' + expColor[k] + '"></i>' + REV_EXP_LABEL[k] + '</span>'
-              + '<span class="exp-vals"><b>' + revRp(prev.expT[k]) + '</b><small>' + esc(monS(last2.date)) + ': ' + revRp(last2.expT[k]) + '</small></span></div>').join('')
+          ? REV_EXP_TYPES.map(k => '<div class="exp-row"><span class="exp-name"><i class="exp-dot" style="background:' + expColor[k] + '"></i>' + REV_EXP_LABEL[k]
+              + (lastTot > 0 ? ' <small>' + Math.round(prev.expT[k] / lastTot * 100) + '%</small>' : '') + '</span>'
+              + '<span class="exp-vals"><b>' + revRp(prev.expT[k]) + '</b><small>' + expDelta(k) + esc(monS(last2.date)) + ' ' + revRp(last2.expT[k]) + '</small></span></div>').join('')
           : '';
-        T('revExpCurNote', !expensesLoaded ? '' : (final ? '' : 'Belum final: masih ada gaji bulan ini yang dibebankan ke ' + mon(prev.date) + '. ')
-          + mon(cur.date) + ' sejauh ini ' + revRp(curTot) + '; gaji dan operasional dibebankan ke bulan sebelum tanggal bayar, jadi bulan ini terisi bulan depan.');
+        T('revExpCurNote', !expensesLoaded ? '' : (final ? '' : 'Belum final: masih ada gaji yang akan dibebankan ke ' + mon(prev.date) + '. ')
+          + mon(cur.date) + ' baru terisi ' + revRp(curTot) + ' karena gaji & operasional dibebankan ke bulan sebelum tanggal bayar.');
 
         const wrap = document.getElementById('revChartWrap');
         if (thisTotal === 0 && prevFull === 0) { wrap.style.display = 'none'; }
         else {
           wrap.style.display = '';
           const ctx = document.getElementById('revCompareChart').getContext('2d');
+          // Zoom ke rentang yang relevan: s/d hari ini (min. 7 hari), supaya garis bulan berjalan tidak "gepeng" oleh total bulan lalu penuh.
+          const visDays = Math.min(Math.max(today, 7), Math.max(daysThis, daysPrev));
+          const dayLabels = Array.from({ length: visDays }, (_, i) => String(i + 1));
+          const prevV = Array.from({ length: visDays }, (_, i) => i < daysPrev ? cumPrev[i] : null);
+          const thisV = Array.from({ length: visDays }, (_, i) => i < daysThis ? cumThis[i] : null);
+          const posRgb = dark ? '52,211,153' : '14,122,75';
           revCompareChart = new Chart(ctx, {
             type: 'line',
             data: {
-              labels: Array.from({ length: Math.max(daysThis, daysPrev) }, (_, i) => String(i + 1)),
+              labels: dayLabels,
               datasets: [
-                { label: mon(prev.date), data: cumPrev, borderColor: dark ? '#6B7280' : '#A1A8B3', borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, tension: .2, fill: false },
-                { label: mon(now), data: cumThis, borderColor: chartAccent(), backgroundColor: chartAreaFill(ctx), fill: true, borderWidth: 2.5, tension: .2, spanGaps: false,
-                  pointRadius: cumThis.map((v, i) => i === today - 1 ? 4 : 0), pointBackgroundColor: chartAccent(), pointHoverRadius: 4 }
+                { label: mon(prev.date), data: prevV, borderColor: dark ? '#7B8494' : '#9AA3B2', borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 3, tension: .2, fill: false },
+                { label: mon(now), data: thisV, borderColor: chartAccent(), borderWidth: 3, tension: .2, spanGaps: false,
+                  fill: { target: '-1', above: 'rgba(' + posRgb + ',.16)', below: 'rgba(' + negRgb + ',.13)' },
+                  pointRadius: thisV.map((v, i) => i === today - 1 ? 5 : 0), pointBackgroundColor: chartAccent(), pointBorderColor: dark ? '#111' : '#fff', pointBorderWidth: 2, pointHoverRadius: 5 }
               ]
             },
             options: {
               responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
               plugins: {
-                legend: { display: true, position: 'bottom', labels: { color: chartTextColor(), usePointStyle: true, pointStyle: 'line', boxWidth: 22, boxHeight: 2, font } },
+                legend: { display: true, position: 'bottom', labels: { color: chartTextColor(), usePointStyle: false, boxWidth: 22, boxHeight: 3, font,
+                  generateLabels: (ch) => ch.data.datasets.map((d, i) => ({ text: d.label, fillStyle: d.borderColor, strokeStyle: d.borderColor, lineWidth: 0, hidden: false, fontColor: chartTextColor(), datasetIndex: i })) } },
                 tooltip: { ...chartTooltipStyle(), displayColors: true, callbacks: {
                   title: items => 'Tanggal ' + items[0].label,
-                  label: c => c.parsed.y == null ? null : ' ' + c.dataset.label + ': ' + revRp(c.parsed.y)
+                  label: c => c.parsed.y == null ? null : ' ' + c.dataset.label + ': ' + revRp(c.parsed.y),
+                  afterBody: items => {
+                    const a = items.find(i => i.datasetIndex === 1), b2 = items.find(i => i.datasetIndex === 0);
+                    if (!a || !b2 || a.parsed.y == null || b2.parsed.y == null) return '';
+                    const d = a.parsed.y - b2.parsed.y;
+                    return (d >= 0 ? ' Unggul ' : ' Tertinggal ') + revRp(Math.abs(d));
+                  }
                 } }
               },
               scales: {
@@ -3352,6 +3403,7 @@
           });
         }
       } else {
+        T('revCtx', '3 bulan terakhir · ' + mon(cur.date) + ' dihitung sampai tgl ' + today + ' (belum lengkap)');
         const full = months.slice(1, 4), shown = months.slice(1);
         const withData = full.filter(mo => mo.total > 0);
         T('revAvg', withData.length ? revRp(withData.reduce((a, mo) => a + mo.total, 0) / withData.length) : '—');
@@ -3363,7 +3415,10 @@
         document.getElementById('revTigaBody').innerHTML = [4, 3, 2, 1].map(i => {
           const mo = months[i], lb = laba(mo);
           const lbTd = expensesLoaded ? '<td' + (lb < 0 ? ' class="rev-neg"' : '') + '>' + revRpS(lb) + '</td>' : '<td class="rev-muted">—</td>';
-          return '<tr><td>' + esc(mon(mo.date)) + (mo.isCur ? '<small>sampai tgl ' + today + '</small>' : '') + '</td><td>' + revRp(mo.total) + '</td>' + lbTd + '</tr>';
+          const pm = months[i - 1];
+          const rdl = (!mo.isCur && pm && pm.total > 0 && mo.total > 0) ? (mo.total - pm.total) / pm.total * 100 : null;
+          const rdlHtml = rdl === null ? '' : '<small><span class="dl ' + (rdl >= 0 ? 'up' : 'down') + '">' + (rdl >= 0 ? '▲ ' : '▼ ') + revPct(rdl) + '</span> vs ' + esc(monS(pm.date)) + '</small>';
+          return '<tr><td>' + esc(mon(mo.date)) + (mo.isCur ? '<small>sampai tgl ' + today + '</small>' : '') + '</td><td>' + revRp(mo.total) + rdlHtml + '</td>' + lbTd + '</tr>';
         }).join('');
 
         const wrap = document.getElementById('revTigaWrap');
@@ -3380,7 +3435,28 @@
                 { label: 'Aktual', data: shown.map(mo => mo.total), backgroundColor: shown.map(shade), borderRadius: 6, maxBarThickness: 56, stack: 's' },
                 { label: 'Perkiraan sisa bulan', data: shown.map(mo => (mo.isCur && hasProj) ? proj - thisTotal : 0), backgroundColor: 'rgba(' + acc + ',.16)', borderColor: 'rgba(' + acc + ',.6)', borderWidth: 1, borderRadius: 6, maxBarThickness: 56, stack: 's' }
               ];
+          // Angka di atas tiap batang, supaya terbaca sekilas tanpa melirik tabel. Bulan berjalan yang punya proyeksi diberi tanda "≈".
+          const barLabels = { id: 'barLabels', afterDatasetsDraw(chart) {
+            const c2 = chart.ctx; c2.save(); c2.font = '600 11px ' + font.family; c2.textAlign = 'center';
+            const ink = getComputedStyle(root).getPropertyValue('--ink').trim() || '#111';
+            shown.forEach((mo, i) => {
+              const el0 = chart.getDatasetMeta(0).data[i]; if (!el0) return;
+              if (isLaba) {
+                const v = laba(mo);
+                c2.fillStyle = v < 0 ? 'rgb(' + negRgb + ')' : ink; c2.textBaseline = v < 0 ? 'top' : 'bottom';
+                c2.fillText((v < 0 ? '-' : '') + formatRupiahShort(Math.abs(v)), el0.x, v < 0 ? el0.y + 5 : el0.y - 5);
+              } else {
+                const extra = (mo.isCur && hasProj) ? proj - thisTotal : 0;
+                const el1 = chart.getDatasetMeta(1) && chart.getDatasetMeta(1).data[i];
+                c2.textBaseline = 'bottom';
+                if (extra > 0 && el1) { c2.fillStyle = chartTextColor(); c2.fillText('≈ ' + formatRupiahShort(mo.total + extra), el1.x, el1.y - 5); }
+                else if (mo.total > 0) { c2.fillStyle = ink; c2.fillText(formatRupiahShort(mo.total), el0.x, el0.y - 5); }
+              }
+            });
+            c2.restore();
+          } };
           revTigaChart = new Chart(ctx, {
+            plugins: [barLabels],
             type: 'bar',
             data: { labels: shown.map(mo => monS(mo.date) + (mo.isCur ? '*' : '')), datasets },
             options: {
@@ -3393,7 +3469,7 @@
                 } }
               },
               scales: {
-                y: { stacked: !isLaba, beginAtZero: true, border: { display: false }, grid: { color: chartGridColor() }, ticks: { color: chartTextColor(), maxTicksLimit: 5, callback: v => (v < 0 ? '-' : '') + formatRupiahShort(Math.abs(v)), font } },
+                y: { stacked: !isLaba, beginAtZero: true, grace: '14%', border: { display: false }, grid: { color: chartGridColor() }, ticks: { color: chartTextColor(), maxTicksLimit: 5, callback: v => (v < 0 ? '-' : '') + formatRupiahShort(Math.abs(v)), font } },
                 x: { stacked: !isLaba, grid: { display: false }, ticks: { color: chartTextColor(), font } }
               }
             }
