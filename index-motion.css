@@ -10,7 +10,7 @@
 .js .step{border-top:0;padding:30px 0 0;counter-increment:st}
 .js .step::before{content:"";display:block;position:absolute;left:0;top:-6px;width:12px;height:12px;margin:0;border-radius:50%;box-sizing:border-box;background:var(--bg);border:1.5px solid rgba(13,13,18,.28);font-size:0}
 .js .step.on::before{background:var(--ink);border-color:var(--ink)}
-.js .step.cur::before{background:var(--coral);border-color:var(--coral);box-shadow:0 0 0 5px rgba(255,92,57,.16)}
+.js .step.cur::before{background:var(--coral);border-color:var(--coral);box-shadow:0 0 0 5px rgba(10,99,201,.16)}
 .js .step h3::before{content:counter(st,decimal-leading-zero);display:block;font-family:var(--df);font-size:clamp(2.6rem,5vw,3.6rem);font-weight:700;letter-spacing:-.05em;line-height:1;margin-bottom:14px;color:transparent;-webkit-text-stroke:1px rgba(13,13,18,.3)}
 .js .step.on h3::before{color:var(--ink);-webkit-text-stroke-color:var(--ink)}
 .js .step.cur h3::before{color:var(--coral);-webkit-text-stroke-color:var(--coral)}
