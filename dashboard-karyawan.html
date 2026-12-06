@@ -940,25 +940,78 @@
     // mengoreksi data. Jadi saat balik ke tab, cukup muat ulang kalau sudah > 30 menit (sebelumnya 5 menit) — hemat banyak read
     // karena karyawan sering bolak-balik ke app TikTok saat live.
     const HEAVY_REFRESH_MS = 30 * 60 * 1000;
-    let mySessionsDocs = null;      // hasil terakhir (array QueryDocumentSnapshot), dipakai bersama riwayat/statistik/absensi
+    let mySessionsDocs = null;      // hasil terakhir (array mirip QueryDocumentSnapshot), dipakai bersama riwayat/statistik/absensi
     let mySessionsForceNext = false; // true = lewati cache lokal, ambil dari server
+
+    // ── Arsip sesi lama di perangkat ──
+    // Sesi lebih tua dari 35 hari hampir tidak pernah berubah. Disimpan di localStorage (tanpa foto), jadi buka dashboard
+    // cukup membaca sesi 35 hari terakhir dari server (puluhan read), bukan seluruh riwayat (sampai 1000 read).
+    // Dibangun ulang penuh tiap 7 hari. Konsekuensi: koreksi owner pada sesi yang lebih tua dari 35 hari baru terlihat
+    // di dashboard karyawan paling lambat 7 hari kemudian.
+    const EMP_ARCHIVE_DAYS = 35;
+    const EMP_ARCHIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+    const empArchiveKey = () => 'icabeee-emp-archive-v1-' + currentUser.uid;
+    const startMsOf = (x) => { const t = x.startTime; return (t && typeof t.toMillis === 'function') ? t.toMillis() : 0; };
+    function empSer(o) {
+      const r = {};
+      for (const k of Object.keys(o)) {
+        if (k === 'proofBase64') continue; // foto tidak dipakai di dashboard karyawan
+        const v = o[k];
+        r[k] = (v && typeof v.toMillis === 'function' && typeof v.seconds === 'number') ? { __ts: [v.seconds, v.nanoseconds] } : v;
+      }
+      return r;
+    }
+    function empDeser(o) {
+      const r = {};
+      for (const k of Object.keys(o)) { const v = o[k]; r[k] = (v && typeof v === 'object' && Array.isArray(v.__ts)) ? new Timestamp(v.__ts[0], v.__ts[1]) : v; }
+      return r;
+    }
+    function readEmpArchive() {
+      try {
+        const raw = localStorage.getItem(empArchiveKey());
+        if (!raw) return null;
+        const p = JSON.parse(raw);
+        if (p.v !== 1 || !p.builtAt || (Date.now() - p.builtAt) > EMP_ARCHIVE_TTL_MS || !Array.isArray(p.sessions)) return null;
+        return { cutoffMs: p.cutoffMs, docs: p.sessions.map(s => { const d = empDeser(s); const id = d.id; delete d.id; return { id, data: () => d }; }) };
+      } catch (e) { return null; }
+    }
+    function writeEmpArchive(cutoffMs, docs) {
+      try {
+        localStorage.setItem(empArchiveKey(), JSON.stringify({ v: 1, builtAt: Date.now(), cutoffMs, sessions: docs.map(d => ({ id: d.id, ...empSer(d.data()) })) }));
+      } catch (e) { /* penyimpanan penuh/tidak tersedia: tidak fatal, berarti baca penuh seperti biasa */ }
+    }
+
     function fetchMySessions() {
       if (mySessionsDocs && !mySessionsForceNext) return Promise.resolve(mySessionsDocs);
       if (!mySessionsInflight) {
-        const q = query(collection(db, 'sessions'), where('uid', '==', currentUser.uid), orderBy('startTime', 'desc'), limit(1000));
-        const heavyKey = 'icabeee-heavy-' + currentUser.uid;
+        const col = collection(db, 'sessions');
+        const uid = currentUser.uid;
+        const heavyKey = 'icabeee-heavy-' + uid;
         const forced = mySessionsForceNext;
         const pr = (async () => {
           // Halaman dimuat ulang (misal tab di-discard saat pindah ke TikTok) dalam 30 menit sejak ambil dari server:
-          // pakai cache lokal (0 read) alih-alih membaca ulang sampai 1000 sesi.
+          // pakai cache lokal (0 read) alih-alih membaca ulang.
           let fresh = false;
           try { fresh = !forced && (Date.now() - Number(localStorage.getItem(heavyKey) || 0)) < HEAVY_REFRESH_MS; } catch (e) {}
-          if (fresh) {
-            try { const c = await getDocsFromCache(q); if (!c.empty) return c.docs; } catch (e) { /* cache kosong: lanjut ke server */ }
+          const run = async (q) => {
+            if (fresh) { try { const c = await getDocsFromCache(q); if (!c.empty) return c.docs; } catch (e) { /* cache kosong: lanjut ke server */ } }
+            const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // server dulu, fallback cache kalau offline
+            try { localStorage.setItem(heavyKey, String(Date.now())); } catch (e) {}
+            return snap.docs;
+          };
+          const arch = readEmpArchive();
+          if (arch) {
+            // hanya sesi sejak titik potong arsip yang dibaca dari server
+            const recent = await run(query(col, where('uid', '==', uid), where('startTime', '>=', Timestamp.fromMillis(arch.cutoffMs)), orderBy('startTime', 'desc'), limit(1000)));
+            const seen = new Set(recent.map(d => d.id)); // pengaman: sesi di titik potong tidak boleh terhitung dua kali
+            return recent.concat(arch.docs.filter(d => !seen.has(d.id))).sort((a, b) => startMsOf(b.data()) - startMsOf(a.data()));
           }
-          const snap = await getDocsFromServer(q).catch(() => getDocs(q)); // server dulu, fallback cache kalau offline
-          try { localStorage.setItem(heavyKey, String(Date.now())); } catch (e) {}
-          return snap.docs;
+          // belum ada arsip (pertama kali / sudah > 7 hari): baca penuh sekali, lalu simpan bagian lamanya
+          const all = await run(query(col, where('uid', '==', uid), orderBy('startTime', 'desc'), limit(1000)));
+          const cutoffMs = Date.now() - EMP_ARCHIVE_DAYS * 24 * 60 * 60 * 1000;
+          const old = all.filter(d => startMsOf(d.data()) < cutoffMs);
+          if (old.length) writeEmpArchive(cutoffMs, old);
+          return all;
         })();
         mySessionsInflight = pr;
         const done = () => { if (mySessionsInflight === pr) mySessionsInflight = null; };
