@@ -1,6 +1,6 @@
 @font-face{font-family:'Sora';font-style:normal;font-weight:100 800;font-display:swap;src:url(fonts/sora.woff2) format('woff2')}
 @font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url(fonts/inter.woff2) format('woff2')}
-:root{--bg: #FFFFFF; --surface: #F7F8FA; --surface-2: #F0F1F5; --ink: #0D0D12; --muted: #5B6372; --border: rgba(13,13,18,0.08); --violet: #1E2235; --violet-deep: #111420; --violet-soft: #E9EAEF; --coral: #FF5C39; --coral-soft: #FFF0ED; --gold: #D99A33; --gold-soft: #FFF8EB; --green: #059669; --green-soft: #ECFDF5; --cream: #FFFFFF; --df: 'Sora', sans-serif; --di: 'Inter', sans-serif; --ease: cubic-bezier(0.16, 1, 0.3, 1); --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);}
+:root{--bg: #FFFFFF; --surface: #F7F8FA; --surface-2: #F0F1F5; --ink: #0D0D12; --muted: #5B6372; --border: rgba(13,13,18,0.08); --violet: #1E2235; --violet-deep: #111420; --violet-soft: #E9EAEF; --coral: #0A63C9; --coral-soft: #EAF2FD; --gold: #D99A33; --gold-soft: #FFF8EB; --green: #059669; --green-soft: #ECFDF5; --cream: #FFFFFF; --df: 'Sora', sans-serif; --di: 'Inter', sans-serif; --ease: cubic-bezier(0.16, 1, 0.3, 1); --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);}
 *, *::before, *::after{box-sizing: border-box; margin: 0; padding: 0;}
 html{scroll-behavior: smooth;}
 body{font-family: var(--di); background: var(--bg); color: var(--ink); overflow-x: hidden; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;}
@@ -90,7 +90,7 @@ nav.solid .hbg span, nav.menu-open .hbg span{background: var(--ink);}
 .mm-btn-solid{background: var(--ink); color: #fff; border: 1px solid var(--ink);}
 .mm-btn-solid:hover{background: var(--violet);}
 #hero{min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; align-items: center; padding: 0; position: relative; overflow: hidden; background: linear-gradient(145deg, #0D0D12 0%, #1a0d3d 50%, #0d0d12 100%);}
-.hero-glow-2{position: absolute; width: 500px; height: 500px; background: radial-gradient(circle, rgba(255,92,57,0.18) 0%, transparent 65%); border-radius: 50%; bottom: -160px; left: 30%; z-index: 0; animation: drift2 16s ease-in-out infinite alternate;}
+.hero-glow-2{position: absolute; width: 500px; height: 500px; background: radial-gradient(circle, rgba(61,139,255,0.2) 0%, transparent 65%); border-radius: 50%; bottom: -160px; left: 30%; z-index: 0; animation: drift2 16s ease-in-out infinite alternate;}
 @keyframes drift1{from { transform: translate(0,0) scale(1); } to { transform: translate(50px, 35px) scale(1.12); }}
 @keyframes drift2{from { transform: translate(0,0) scale(1); } to { transform: translate(-40px, -25px) scale(1.08); }}
 .hero-left{padding: 120px clamp(28px,5vw,72px) 80px; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 2;}
