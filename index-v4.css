@@ -1,0 +1,37 @@
+/* index-v4: tipografi lebih tenang, kartu tidak seragam, font loader disamakan.
+   Dimuat paling akhir; hanya menimpa nilai, tidak mengubah struktur. */
+
+/* 1. Bobot dan kerapatan huruf: 800 dan -.045em terlalu "template" */
+.hero-h1{font-weight:700;letter-spacing:-.035em;line-height:1.05}
+.section-h2{font-weight:700;letter-spacing:-.03em;line-height:1.1}
+.about-left .section-h2 em{font-weight:700}
+.cta-sec h2{font-weight:700;letter-spacing:-.035em;line-height:1.08}
+.logo,.footer-brand{font-weight:700;letter-spacing:-.02em}
+.collab-name,.org-name,.client-text{font-weight:700;letter-spacing:-.015em}
+.award-highlight{font-weight:700;letter-spacing:-.02em}
+.stat dd{font-weight:600;letter-spacing:-.035em}
+.svc-item h3{font-weight:600;letter-spacing:-.02em}
+.award-title{letter-spacing:-.015em}
+
+/* 2 + 6. "Yang membedakan kami": 4 kartu kotak seragam diganti daftar bergaris dua kolom */
+.why ul{gap:0 clamp(32px,4vw,56px)}
+.why li{background:none!important;border:0!important;border-top:1px solid var(--line)!important;border-radius:0;padding:22px 0}
+.why li:hover{background:none!important}
+.why li:nth-child(-n+2){border-top-color:var(--ink)!important}
+.why li strong{font-size:1.02rem;font-weight:600;letter-spacing:-.01em}
+@media(max-width:900px){
+  .why li:nth-child(2){border-top-color:var(--line)!important}
+}
+
+/* 4. Statistik di bagian Tentang tidak lagi mengulang angka yang sudah ada di hero */
+.stats{grid-template-columns:repeat(3,1fr)}
+@media(max-width:900px){
+  .stats{grid-template-columns:repeat(3,1fr);row-gap:0}
+  .stat:nth-child(3){padding-left:clamp(12px,2.4vw,32px)!important;border-left:1px solid var(--line)!important}
+  .stat dd{font-size:clamp(1.7rem,8vw,2.4rem)}
+  .stat dt{font-size:.8rem}
+}
+
+/* 5. Loader memakai font situs, bukan Segoe UI */
+#loader .brand-name,#loader .brand-sub{font-family:var(--df,'Sora'),'Inter',sans-serif}
+#loader .brand-name{font-weight:600}
